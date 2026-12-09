@@ -99,37 +99,66 @@
     return { x: (width - stageWidth) / 2, y: (height - stageHeight) / 2, width: stageWidth, height: stageHeight, scale };
   }
   function motionVisual(layer, time) {
+    const size = canvasSize();
+    const progress = clamp(time / Math.max(.1, state.project.duration), 0, 1);
+    const eased = progress * progress * (3 - 2 * progress);
+    const camera = 1 + Number(state.project.zoom || 0) / 100 * (state.project.camera === "in" ? eased : state.project.camera === "out" ? 1 - eased : 0);
     const local = Math.max(0, time - layer.start);
     const period = Math.max(.1, Number(layer.period) || 4);
-    const cycle = layer.loop ? (local % period) / period : Math.min(1, local / period);
-    const phase = Number(layer.phase || 0) * Math.PI / 180;
-    const wave = Math.sin(cycle * Math.PI * 2 + phase);
-    const visual = { x: layer.x, y: layer.y, rotation: layer.rotation, scale: 1, opacity: layer.opacity };
+    let cycle = local / period;
+    if (!layer.loop) cycle = Math.min(1, cycle);
+    const wave = Math.sin(cycle * Math.PI * 2 + Number(layer.phase || 0));
+    let dx = 0; let dy = 0; let angle = 0; let scale = 1;
     const amplitude = Number(layer.amplitude || 0);
-    if (layer.motion === "sway") visual.rotation += wave * amplitude;
-    if (layer.motion === "drift") visual.x += wave * amplitude;
-    if (layer.motion === "float") visual.y += wave * amplitude;
-    if (layer.motion === "pop") visual.scale *= 1 + Math.max(0, Math.sin(Math.min(1, cycle) * Math.PI)) * amplitude / 100;
-    if (layer.motion === "spin") visual.rotation += cycle * 360 * (amplitude ? amplitude / 25 : 1);
+    if (layer.motion === "sway") angle = amplitude * wave;
+    if (layer.motion === "drift") dx = amplitude * wave;
+    if (layer.motion === "float") dy = amplitude * wave;
+    if (layer.motion === "pop") {
+      const popTime = layer.loop ? local % period : local;
+      const fraction = Math.min(1, popTime / Math.min(period, 2));
+      scale = .01 + .99 * (1 - (1 - fraction) ** 3);
+    }
+    if (layer.motion === "spin") angle = 360 * cycle + Number(layer.phase || 0) * 180 / Math.PI;
     if (layer.motion === "curve") {
-      const t = cycle;
-      visual.x += Number(layer.path_x || 0) * (1 - t) + Number(layer.exit_x || 0) * t;
-      visual.y += Number(layer.path_y || 0) * (1 - t) + Number(layer.exit_y || 0) * t + Number(layer.path_bend || 0) * 4 * t * (1 - t);
+      let u = Math.min(1, local / period);
+      if (layer.loop) u = (1 - Math.cos(2 * Math.PI * cycle)) / 2;
+      u = u * u * (3 - 2 * u);
+      dx = Number(layer.path_x || 0) * (1 - u);
+      dy = Number(layer.path_y || 0) * (1 - u) - 4 * Number(layer.path_bend || 0) * u * (1 - u);
     }
     if (layer.motion === "enter_exit") {
-      const hold = clamp(Number(layer.hold_time || 0) / period, 0, .8);
-      const travel = hold ? (cycle < hold ? cycle / hold : cycle > 1 - hold ? (1 - cycle) / hold : 1) : 1;
-      visual.x += Number(layer.path_x || 0) * (1 - travel) + Number(layer.exit_x || 0) * (1 - travel);
-      visual.y += Number(layer.path_y || 0) * (1 - travel) + Number(layer.exit_y || 0) * (1 - travel);
-      visual.opacity *= travel;
+      const span = 2 * period + Number(layer.hold_time || 0);
+      const localCycle = layer.loop ? local % span : local;
+      if (localCycle < period) {
+        let u = localCycle / period; u = u * u * (3 - 2 * u);
+        dx = Number(layer.path_x || 0) * (1 - u); dy = Number(layer.path_y || 0) * (1 - u);
+      } else if (localCycle > period + Number(layer.hold_time || 0)) {
+        let u = Math.min(1, (localCycle - period - Number(layer.hold_time || 0)) / period); u = u * u * (3 - 2 * u);
+        dx = Number(layer.exit_x || 0) * u; dy = Number(layer.exit_y || 0) * u;
+      }
     }
-    if (layer.motion === "parallax") visual.y += wave * amplitude * (1 - Number(layer.depth || .5));
-    if (layer.motion === "wing_left") visual.rotation += Math.abs(wave) * amplitude;
-    if (layer.motion === "wing_right") visual.rotation -= Math.abs(wave) * amplitude;
+    if (layer.motion === "parallax") dx = amplitude * wave * Number(layer.depth || 0);
+    if (layer.motion === "wing_left") angle = amplitude * wave;
+    if (layer.motion === "wing_right") angle = -amplitude * wave;
+    const x = layer.x + dx + (layer.x - size.width / 2) * (camera - 1) * Number(layer.depth || 0) * .12;
+    const y = layer.y + dy + (layer.y - size.height / 2) * (camera - 1) * Number(layer.depth || 0) * .12;
+    let opacity = layer.opacity;
     if (layer.appearance !== "none" && layer.appearance_duration > 0) {
-      visual.opacity *= clamp(local / layer.appearance_duration, 0, 1);
+      const u = clamp(local / layer.appearance_duration, 0, 1);
+      opacity *= u * u * (3 - 2 * u);
     }
-    return visual;
+    return { x, y, rotation: layer.rotation + angle, scale, opacity, camera, eased };
+  }
+  function applyLayerTransform(context, layer, visual) {
+    const pivot = layer.anchor === "bottom" ? layer.height / 2 : layer.anchor === "top" ? -layer.height / 2 : 0;
+    const wingPivot = layer.motion === "wing_left" ? layer.width / 2 : layer.motion === "wing_right" ? -layer.width / 2 : 0;
+    context.translate(visual.x, visual.y);
+    context.translate(0, pivot);
+    context.translate(wingPivot, 0);
+    context.rotate(visual.rotation * Math.PI / 180);
+    context.translate(-wingPivot, 0);
+    context.scale(visual.scale, visual.scale);
+    context.translate(0, -pivot);
   }
   function effectValues(layer, time) {
     let brightness = Number(layer.brightness || 0);
@@ -189,15 +218,13 @@
     const eased = cameraProgress * cameraProgress * (3 - 2 * cameraProgress);
     const cameraZoom = Number(state.project.zoom || 0) / 100;
     const cameraScale = state.project.camera === "in" ? 1 + cameraZoom * eased : state.project.camera === "out" ? 1 + cameraZoom * (1 - eased) : 1;
-    let cameraX = 0;
-    let cameraY = 0;
-    if (state.project.camera === "pan_left") cameraX = -cameraZoom * size.width * (eased - .5);
-    if (state.project.camera === "pan_right") cameraX = cameraZoom * size.width * (eased - .5);
-    if (state.project.camera === "pan_up") cameraY = -cameraZoom * size.height * (eased - .5);
-    if (state.project.camera === "pan_down") cameraY = cameraZoom * size.height * (eased - .5);
-    ctx.translate(size.width / 2 + cameraX, size.height / 2 + cameraY);
+    const pan = cameraZoom * eased;
+    const cameraX = (state.project.camera === "pan_right" ? 1 : state.project.camera === "pan_left" ? -1 : 0) * size.width * pan;
+    const cameraY = (state.project.camera === "pan_down" ? 1 : state.project.camera === "pan_up" ? -1 : 0) * size.height * pan;
+    ctx.translate(size.width / 2, size.height / 2);
     ctx.scale(cameraScale, cameraScale);
     ctx.translate(-size.width / 2, -size.height / 2);
+    ctx.translate(cameraX, cameraY);
     const background = ctx.createLinearGradient(0, 0, 0, size.height);
     background.addColorStop(0, "#112f59");
     background.addColorStop(1, "#2b79a1");
@@ -210,11 +237,7 @@
       const effects = effectValues(layer, state.time);
       ctx.save();
       ctx.globalAlpha = clamp(visual.opacity, 0, 1);
-      ctx.translate(visual.x, visual.y);
-      if (layer.anchor === "bottom") ctx.translate(0, layer.height / 2);
-      if (layer.anchor === "top") ctx.translate(0, -layer.height / 2);
-      ctx.rotate(visual.rotation * Math.PI / 180);
-      ctx.scale(visual.scale, visual.scale);
+      applyLayerTransform(ctx, layer, visual);
       if (layer.glow_enabled) {
         ctx.shadowColor = hexToRgba(layer.glow_color, clamp(effects.glow, 0, 1) || .25);
         ctx.shadowBlur = Number(layer.glow_radius || 18);
@@ -232,8 +255,7 @@
       ctx.restore();
       if (layer.id === state.selectedId) {
         ctx.save();
-        ctx.translate(visual.x, visual.y);
-        ctx.rotate(visual.rotation * Math.PI / 180);
+        applyLayerTransform(ctx, layer, visual);
         ctx.strokeStyle = "#f9f8ed";
         ctx.setLineDash([12, 8]);
         ctx.lineWidth = 3 / stage.scale;
@@ -416,7 +438,7 @@
   function setAudioDuration(duration) {
     if (!Number.isFinite(duration) || duration <= 0) return;
     const previous = state.project.duration;
-    state.project.audio_duration = duration; state.project.duration = Math.min(3600, state.project.audio_start + duration); updateLayerDuration(previous); state.time = Math.min(state.time, state.project.duration); renderAll();
+    state.project.audio_duration = duration; state.project.duration = Math.min(3600, state.project.audio_start + duration); updateLayerDuration(previous); state.time = Math.min(state.time, state.project.duration); state.dirty = true; renderAll();
     setStatus(`Audio ${duration.toFixed(2)} giây · video ${state.project.duration.toFixed(2)} giây`, true);
   }
   function loadAudioUrl(source, data = "", mime = "") {
@@ -443,7 +465,7 @@
     checkpoint(); state.project.audio_source = source; state.project.audio_data = ""; state.project.audio_mime = ""; loadAudioUrl(source); renderAll();
   }
   function clearAudio() {
-    checkpoint(); state.project.audio_source = ""; state.project.audio_data = ""; state.project.audio_mime = ""; state.project.audio_duration = 0; state.project.audio_start = 0; state.project.duration = 30; updateLayerDuration(3600); audioPlayer.pause(); audioPlayer.removeAttribute("src"); renderAll(); setStatus("Đã bỏ âm thanh", true);
+    checkpoint(); const previous = state.project.duration; state.project.audio_source = ""; state.project.audio_data = ""; state.project.audio_mime = ""; state.project.audio_duration = 0; state.project.audio_start = 0; state.project.duration = 30; updateLayerDuration(previous); audioPlayer.pause(); audioPlayer.removeAttribute("src"); renderAll(); setStatus("Đã bỏ âm thanh", true);
   }
   function updateAudioStart() {
     if (!state.project.audio_source) return;
@@ -549,7 +571,7 @@
     $("imageFileInput").addEventListener("change", (event) => { [...event.target.files].forEach(addImageFile); event.target.value = ""; }); $("audioFileInput").addEventListener("change", (event) => { if (event.target.files[0]) addAudioFile(event.target.files[0]); event.target.value = ""; });
     $("clearAudioButton").addEventListener("click", clearAudio); $("addEmptyLayerButton").addEventListener("click", addEmptyLayer); $("duplicateLayerButton").addEventListener("click", duplicateLayer); $("deleteLayerButton").addEventListener("click", deleteLayer);
     $("moveLayerUpButton").addEventListener("click", () => moveLayer(1)); $("moveLayerDownButton").addEventListener("click", () => moveLayer(-1)); $("undoButton").addEventListener("click", undo); $("redoButton").addEventListener("click", redo);
-    $("timelineToggleButton").addEventListener("click", () => { state.timelineVisible = !state.timelineVisible; renderAll(); }); $("playButton").addEventListener("click", togglePlay); $("timelineRange").addEventListener("input", (event) => seek(event.target.value));
+    $("timelineToggleButton").addEventListener("click", () => { state.timelineVisible = !state.timelineVisible; renderAll(); }); $("timelineStartButton").addEventListener("click", () => { state.playing = false; $("playButton").textContent = "▶"; seek(0); }); $("playButton").addEventListener("click", togglePlay); $("timelineRange").addEventListener("input", (event) => seek(event.target.value));
     $("aspectRatioSelect").addEventListener("change", changeAspect); $("cameraSelect").addEventListener("change", (event) => setCamera("camera", event.target.value)); $("zoomInput").addEventListener("change", (event) => setCamera("zoom", clamp(event.target.value, 0, 30)));
     $("audioStartInput").addEventListener("change", updateAudioStart); $("useAudioUrlButton").addEventListener("click", useAudioUrl);
     $("motionSelect").addEventListener("change", (event) => { updateLayer("motion", event.target.value); }); $("resetMotionButton").addEventListener("click", resetMotion);
