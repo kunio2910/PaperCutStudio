@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Paper Cut Studio Lite - chỉnh sửa dự án giấy trên trình duyệt">
+  <title>Paper Cut Studio Lite</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">✦</div>
+      <div>
+        <div class="brand-title">Paper Cut Studio <span>Lite</span></div>
+        <div class="brand-subtitle">Chỉnh sửa ở mọi nơi · Xuất MP4 trên Desktop</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="newProjectButton" class="button subtle">Dự án mới</button>
+      <button id="openProjectButton" class="button subtle">Mở dự án</button>
+      <button id="saveProjectButton" class="button primary">Lưu .pcut</button>
+      <input id="projectFileInput" type="file" accept=".pcut,application/json" hidden>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <section class="toolbar panel">
+      <div class="toolbar-group">
+        <label class="file-button button outline" for="imageFileInput">Thêm ảnh</label>
+        <input id="imageFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" multiple hidden>
+        <label class="file-button button outline" for="audioFileInput">Chọn âm thanh</label>
+        <input id="audioFileInput" type="file" accept="audio/*" hidden>
+        <button id="clearAudioButton" class="button subtle" disabled>Bỏ âm thanh</button>
+      </div>
+      <div class="toolbar-status">
+        <span class="status-dot"></span>
+        <span id="statusText">Sẵn sàng chỉnh sửa</span>
+        <span class="desktop-note">Xuất MP4: mở file này bằng Desktop</span>
+      </div>
+    </section>
+
+    <section class="workspace">
+      <aside class="left-panel panel">
+        <div class="panel-heading">
+          <div>
+            <h2>Lớp giấy</h2>
+            <p>Chọn lớp để chỉnh sửa</p>
+          </div>
+          <button id="addEmptyLayerButton" class="icon-button" title="Thêm lớp trống" aria-label="Thêm lớp trống">＋</button>
+        </div>
+        <div id="layersList" class="layers-list" aria-label="Danh sách lớp"></div>
+        <div class="left-footer">
+          <button id="moveLayerUpButton" class="button subtle small">Đưa lên</button>
+          <button id="moveLayerDownButton" class="button subtle small">Đưa xuống</button>
+          <button id="duplicateLayerButton" class="button subtle small">Nhân bản</button>
+          <button id="deleteLayerButton" class="button danger small">Xóa lớp</button>
+        </div>
+      </aside>
+
+      <section class="center-panel panel">
+        <div class="preview-heading">
+          <div>
+            <h2>Xem trước</h2>
+            <p id="selectionHint">Chọn một lớp hoặc thêm ảnh để bắt đầu</p>
+          </div>
+          <div class="preview-controls">
+            <label for="aspectRatioSelect">Khung</label>
+            <select id="aspectRatioSelect" class="compact-select">
+              <option value="16:9">16:9 · Ngang</option>
+              <option value="9:16">9:16 · Dọc</option>
+            </select>
+            <span id="resolutionLabel" class="muted">1920 × 1080</span>
+          </div>
+        </div>
+        <div id="previewWrap" class="preview-wrap">
+          <canvas id="previewCanvas" tabindex="0" aria-label="Màn hình xem trước"></canvas>
+          <div id="emptyPreview" class="empty-preview">
+            <div class="empty-icon">✧</div>
+            <strong>Thêm ảnh để tạo cảnh</strong>
+            <span>Ảnh sẽ được lưu cùng file .pcut</span>
+          </div>
+        </div>
+        <div class="transport">
+          <button id="playButton" class="play-button" aria-label="Phát hoặc dừng">▶</button>
+          <input id="timelineRange" class="timeline-range" type="range" min="0" max="30" step="0.01" value="0">
+          <span id="timeLabel" class="time-label">00:00 / 00:30</span>
+          <button id="timelineToggleButton" class="button subtle small">Ẩn dòng thời gian</button>
+        </div>
+        <div id="timelinePanel" class="timeline-panel">
+          <div class="timeline-ruler"><span>0s</span><span id="timelineEndLabel">30s</span></div>
+          <div id="timelineTracks" class="timeline-tracks"></div>
+        </div>
+      </section>
+
+      <aside class="right-panel panel">
+        <div class="inspector-title">
+          <div>
+            <h2 id="inspectorTitle">Chưa chọn lớp</h2>
+            <p>Chỉnh sửa không phá hủy</p>
+          </div>
+          <button id="undoButton" class="icon-button" title="Hoàn tác" aria-label="Hoàn tác">↶</button>
+          <button id="redoButton" class="icon-button" title="Làm lại" aria-label="Làm lại">↷</button>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Bảng điều khiển">
+          <button class="tab-button active" data-tab="motion" role="tab">Chuyển động</button>
+          <button class="tab-button" data-tab="properties" role="tab">Thuộc tính</button>
+          <button class="tab-button" data-tab="camera" role="tab">Camera</button>
+          <button class="tab-button" data-tab="effects" role="tab">Hiệu ứng</button>
+        </div>
+
+        <div class="inspector-scroll">
+          <section id="tab-motion" class="tab-page active" data-page="motion">
+            <div class="form-grid">
+              <label>Kiểu chuyển động<select id="motionSelect"></select></label>
+              <label>Biên độ<input id="amplitudeInput" type="number" min="0" max="500" step="0.5"></label>
+              <label>Chu kỳ (giây)<input id="periodInput" type="number" min="0.1" max="3600" step="0.5"></label>
+              <label>Tâm xoay<select id="anchorSelect"><option value="bottom">Gốc</option><option value="center">Giữa</option><option value="top">Đỉnh</option></select></label>
+            </div>
+            <label class="check-row"><input id="loopInput" type="checkbox"> Lặp chuyển động</label>
+            <button id="resetMotionButton" class="button outline full-width">Đặt lại chuyển động</button>
+            <p class="help-text">Phím mũi tên di chuyển lớp đang chọn. Giữ Shift để di chuyển nhanh hơn.</p>
+          </section>
+
+          <section id="tab-properties" class="tab-page" data-page="properties">
+            <div class="form-grid two-columns">
+              <label>Vị trí X<input id="xInput" type="number" step="1"></label>
+              <label>Vị trí Y<input id="yInput" type="number" step="1"></label>
+              <label>Chiều rộng<input id="widthInput" type="number" min="1" step="1"></label>
+              <label>Chiều cao<input id="heightInput" type="number" min="1" step="1"></label>
+              <label>Góc xoay<input id="rotationInput" type="number" min="-360" max="360" step="1"></label>
+              <label>Độ hiện (%)<input id="opacityInput" type="number" min="0" max="100" step="1"></label>
+              <label>Bắt đầu (s)<input id="startInput" type="number" min="0" step="0.1"></label>
+              <label>Kết thúc (s)<input id="endInput" type="number" min="0" step="0.1"></label>
+            </div>
+            <label class="check-row lock-row"><input id="lockInput" type="checkbox"> Khóa vị trí lớp</label>
+            <label class="check-row"><input id="shadowInput" type="checkbox"> Bóng giấy nhẹ</label>
+          </section>
+
+          <section id="tab-camera" class="tab-page" data-page="camera">
+            <div class="form-grid">
+              <label>Chuyển động máy quay<select id="cameraSelect"><option value="in">Phóng vào</option><option value="out">Thu ra</option><option value="still">Đứng yên</option><option value="pan_left">Pan trái</option><option value="pan_right">Pan phải</option><option value="pan_up">Pan lên</option><option value="pan_down">Pan xuống</option></select></label>
+              <label>Mức zoom<input id="zoomInput" type="number" min="0" max="30" step="0.5"></label>
+            </div>
+            <div class="audio-card">
+              <div class="audio-card-heading"><span>Âm thanh</span><span id="audioDurationLabel" class="muted">Chưa chọn</span></div>
+              <label>URL âm thanh<input id="audioUrlInput" type="url" placeholder="https://.../audio.mp3"></label>
+              <button id="useAudioUrlButton" class="button subtle full-width">Dùng URL</button>
+              <label>Thời gian bắt đầu (s)<input id="audioStartInput" type="number" min="0" max="3600" step="0.1"></label>
+              <p class="help-text">File âm thanh tải lên được nhúng vào .pcut để Desktop mở được độc lập.</p>
+            </div>
+          </section>
+
+          <section id="tab-effects" class="tab-page" data-page="effects">
+            <label>Preset hiệu ứng<select id="presetSelect"><option value="custom">Tùy chỉnh</option><option value="angel">Thiên thần vàng</option><option value="descent">Thiên thần giáng xuống</option><option value="candle">Ánh nến</option><option value="moon">Trăng dịu</option><option value="sweep">Ánh sáng quét</option><option value="soft">Xuất hiện mềm</option></select></label>
+            <button id="applyPresetButton" class="button outline full-width">Áp dụng preset</button>
+            <button id="resetEffectsButton" class="button subtle full-width">Đặt lại hiệu ứng</button>
+            <div class="effect-section">
+              <h3>Độ sáng và nhấp nháy</h3>
+              <div class="form-grid two-columns">
+                <label>Độ sáng (%)<input id="brightnessInput" type="number" min="-100" max="100" step="1"></label>
+                <label>Nhấp nháy<select id="flickerSelect"><option value="off">Tắt</option><option value="soft">Nhẹ</option><option value="strong">Mạnh</option><option value="breath">Thở sáng</option><option value="sweep">Quét</option></select></label>
+                <label>Cường độ<input id="flickerIntensityInput" type="number" min="0" max="100" step="1"></label>
+                <label>Tốc độ<input id="flickerSpeedInput" type="number" min="0.1" max="20" step="0.1"></label>
+              </div>
+            </div>
+            <div class="effect-section">
+              <h3>Tỏa sáng</h3>
+              <label class="check-row"><input id="glowEnabledInput" type="checkbox"> Bật tỏa sáng xung quanh</label>
+              <div class="form-grid two-columns">
+                <label>Bán kính<input id="glowRadiusInput" type="number" min="0" max="160" step="1"></label>
+                <label>Cường độ (%)<input id="glowStrengthInput" type="number" min="0" max="100" step="1"></label>
+              </div>
+              <label>Màu tỏa sáng<input id="glowColorInput" type="color"></label>
+            </div>
+            <div class="effect-section">
+              <h3>Xuất hiện</h3>
+              <div class="form-grid">
+                <label>Kiểu xuất hiện<select id="appearanceSelect"><option value="none">Không</option><option value="soft">Mềm</option><option value="wipe_down">Lau xuống</option><option value="wipe_right">Lau sang phải</option><option value="radial">Tỏa tròn</option></select></label>
+                <label>Thời lượng (s)<input id="appearanceDurationInput" type="number" min="0" max="3600" step="0.1"></label>
+              </div>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <audio id="audioPlayer" preload="metadata"></audio>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js" defer></script>
+</body>
+</html>

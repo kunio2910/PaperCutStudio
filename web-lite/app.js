@@ -1,0 +1,575 @@
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const canvas = $("previewCanvas");
+  const ctx = canvas.getContext("2d");
+  const audioPlayer = $("audioPlayer");
+  const motionOptions = [
+    ["Đứng yên", "still"], ["Đung đưa", "sway"], ["Trôi ngang", "drift"],
+    ["Nhấp nhô", "float"], ["Bật lên", "pop"], ["Xoay vòng", "spin"],
+    ["Bay đường cong", "curve"], ["Vào – dừng – ra", "enter_exit"],
+    ["Parallax", "parallax"], ["Vỗ cánh trái", "wing_left"], ["Vỗ cánh phải", "wing_right"],
+  ];
+  const motionDefaults = {
+    motion: "still", amplitude: 2, period: 4, phase: 0, loop: true, anchor: "bottom",
+    path_x: -300, path_y: -200, path_bend: 120, exit_x: 300, exit_y: 0, hold_time: 2, depth: .5,
+  };
+  const effectDefaults = {
+    brightness: 0, flicker: "off", flicker_intensity: 0, flicker_speed: 1,
+    glow_enabled: false, glow_color: "#ffd76a", glow_radius: 18, glow_strength: 0,
+    appearance: "none", appearance_duration: 0, shadow: false,
+  };
+  const baseLayer = (name = "Lớp giấy") => ({
+    name, image: "", id: crypto.randomUUID ? crypto.randomUUID().replaceAll("-", "") : `${Date.now()}${Math.random()}`,
+    x: 800, y: 450, width: 400, height: 300, rotation: 0, opacity: 1, visible: true,
+    ...motionDefaults, template_slot: "", fit: "stretch", start: 0, end: 30,
+    ...effectDefaults, shadow_angle: 55, shadow_distance: 7, shadow_blur: 0, shadow_opacity: .28,
+    rays: 0, rays_angle: 70, rays_width: 45, particles: 0, particle_size: 3, particle_speed: 12,
+    fog: 0, color_shift: 0, color_from: "#304f99", color_to: "#ffd76a",
+    position_locked: false, effect_preset: "custom",
+  });
+  const newProject = (aspect = "16:9") => ({
+    format: "paper-cut-studio", version: 2, title: "Dự án giấy Lite", duration: 30,
+    audio_source: "", audio_data: "", audio_mime: "", audio_duration: 0, audio_start: 0,
+    fps: 30, output_width: aspect === "9:16" ? 1080 : 1920, zoom: 6, camera: "in",
+    aspect_ratio: aspect, layers: [],
+  });
+
+  const state = {
+    project: newProject(), selectedId: "", time: 0, playing: false, dirty: false,
+    timelineVisible: true, drag: null, stage: null, imageCache: new Map(),
+    undo: [], redo: [], audioUrl: "", lastFrame: 0,
+  };
+
+  function clone(value) { return JSON.parse(JSON.stringify(value)); }
+  function clamp(value, min, max) { return Math.min(max, Math.max(min, Number(value) || 0)); }
+  function selectedLayer() { return state.project.layers.find((layer) => layer.id === state.selectedId) || null; }
+  function setStatus(text, toast = false) {
+    $("statusText").textContent = text;
+    if (toast) showToast(text);
+  }
+  let toastTimer = 0;
+  function showToast(text) {
+    const element = $("toast");
+    element.textContent = text;
+    element.classList.add("visible");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => element.classList.remove("visible"), 3200);
+  }
+  function checkpoint() {
+    state.undo.push(clone(state.project));
+    if (state.undo.length > 40) state.undo.shift();
+    state.redo = [];
+  }
+  function changed(message = "Đã cập nhật") {
+    state.dirty = true;
+    renderAll();
+    setStatus(`${message} · chưa lưu`, true);
+  }
+  function layerImageSource(layer) {
+    if (!layer.image) return "";
+    return layer.image.startsWith("data:") ? layer.image : `data:image/png;base64,${layer.image}`;
+  }
+  function rememberImage(layer) {
+    const source = layerImageSource(layer);
+    if (!source || state.imageCache.has(source)) return;
+    const image = new Image();
+    image.onload = () => { state.imageCache.set(source, image); renderCanvas(); };
+    image.onerror = () => setStatus(`Không đọc được ảnh của lớp “${layer.name}”`, true);
+    image.src = source;
+    state.imageCache.set(source, image);
+  }
+  function formatTime(value) {
+    const seconds = Math.max(0, Math.round(value));
+    return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+  }
+  function canvasSize() {
+    return state.project.aspect_ratio === "9:16" ? { width: 900, height: 1600 } : { width: 1600, height: 900 };
+  }
+  function outputHeight() {
+    const size = canvasSize();
+    return Math.round(state.project.output_width * size.height / size.width);
+  }
+  function fitStage(width, height) {
+    const size = canvasSize();
+    const scale = Math.min((width - 28) / size.width, (height - 28) / size.height);
+    const stageWidth = Math.max(1, size.width * scale);
+    const stageHeight = Math.max(1, size.height * scale);
+    return { x: (width - stageWidth) / 2, y: (height - stageHeight) / 2, width: stageWidth, height: stageHeight, scale };
+  }
+  function motionVisual(layer, time) {
+    const local = Math.max(0, time - layer.start);
+    const period = Math.max(.1, Number(layer.period) || 4);
+    const cycle = layer.loop ? (local % period) / period : Math.min(1, local / period);
+    const phase = Number(layer.phase || 0) * Math.PI / 180;
+    const wave = Math.sin(cycle * Math.PI * 2 + phase);
+    const visual = { x: layer.x, y: layer.y, rotation: layer.rotation, scale: 1, opacity: layer.opacity };
+    const amplitude = Number(layer.amplitude || 0);
+    if (layer.motion === "sway") visual.rotation += wave * amplitude;
+    if (layer.motion === "drift") visual.x += wave * amplitude;
+    if (layer.motion === "float") visual.y += wave * amplitude;
+    if (layer.motion === "pop") visual.scale *= 1 + Math.max(0, Math.sin(Math.min(1, cycle) * Math.PI)) * amplitude / 100;
+    if (layer.motion === "spin") visual.rotation += cycle * 360 * (amplitude ? amplitude / 25 : 1);
+    if (layer.motion === "curve") {
+      const t = cycle;
+      visual.x += Number(layer.path_x || 0) * (1 - t) + Number(layer.exit_x || 0) * t;
+      visual.y += Number(layer.path_y || 0) * (1 - t) + Number(layer.exit_y || 0) * t + Number(layer.path_bend || 0) * 4 * t * (1 - t);
+    }
+    if (layer.motion === "enter_exit") {
+      const hold = clamp(Number(layer.hold_time || 0) / period, 0, .8);
+      const travel = hold ? (cycle < hold ? cycle / hold : cycle > 1 - hold ? (1 - cycle) / hold : 1) : 1;
+      visual.x += Number(layer.path_x || 0) * (1 - travel) + Number(layer.exit_x || 0) * (1 - travel);
+      visual.y += Number(layer.path_y || 0) * (1 - travel) + Number(layer.exit_y || 0) * (1 - travel);
+      visual.opacity *= travel;
+    }
+    if (layer.motion === "parallax") visual.y += wave * amplitude * (1 - Number(layer.depth || .5));
+    if (layer.motion === "wing_left") visual.rotation += Math.abs(wave) * amplitude;
+    if (layer.motion === "wing_right") visual.rotation -= Math.abs(wave) * amplitude;
+    if (layer.appearance !== "none" && layer.appearance_duration > 0) {
+      visual.opacity *= clamp(local / layer.appearance_duration, 0, 1);
+    }
+    return visual;
+  }
+  function effectValues(layer, time) {
+    let brightness = Number(layer.brightness || 0);
+    let glow = Number(layer.glow_strength || 0);
+    if (layer.flicker !== "off") {
+      const pulse = Math.sin(time * Math.max(.1, Number(layer.flicker_speed || 1)) * 4) * Number(layer.flicker_intensity || 0) / 2;
+      brightness += pulse;
+      if (layer.flicker === "strong") brightness += Math.sin(time * 17) * Number(layer.flicker_intensity || 0) / 2;
+      if (layer.flicker === "breath") glow += (Math.sin(time * 2) + 1) / 2 * .25;
+    }
+    return { brightness, glow };
+  }
+  function hexToRgba(hex, alpha) {
+    const safe = /^#[0-9a-f]{6}$/i.test(hex || "") ? hex : "#ffd76a";
+    const number = parseInt(safe.slice(1), 16);
+    return `rgba(${number >> 16},${number >> 8 & 255},${number & 255},${alpha})`;
+  }
+  function drawPlaceholder(context, layer) {
+    context.fillStyle = "rgba(255,250,230,.75)";
+    context.strokeStyle = "rgba(89,106,72,.6)";
+    context.lineWidth = 3;
+    context.fillRect(-layer.width / 2, -layer.height / 2, layer.width, layer.height);
+    context.strokeRect(-layer.width / 2, -layer.height / 2, layer.width, layer.height);
+    context.fillStyle = "#586b4d";
+    context.font = "24px Segoe UI";
+    context.textAlign = "center";
+    context.fillText(layer.name.slice(0, 22), 0, 8);
+  }
+  function renderCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const width = rect.width;
+    const height = rect.height;
+    const stage = fitStage(width, height);
+    state.stage = stage;
+    const size = canvasSize();
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = "#e9e5db";
+    ctx.fillRect(0, 0, width, height);
+    ctx.save();
+    ctx.shadowColor = "rgba(30,40,34,.22)";
+    ctx.shadowBlur = 20;
+    ctx.fillStyle = "#10335e";
+    ctx.fillRect(stage.x, stage.y, stage.width, stage.height);
+    ctx.restore();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(stage.x, stage.y, stage.width, stage.height);
+    ctx.clip();
+    ctx.translate(stage.x, stage.y);
+    ctx.scale(stage.scale, stage.scale);
+    const cameraProgress = clamp(state.time / Math.max(.1, state.project.duration), 0, 1);
+    const eased = cameraProgress * cameraProgress * (3 - 2 * cameraProgress);
+    const cameraZoom = Number(state.project.zoom || 0) / 100;
+    const cameraScale = state.project.camera === "in" ? 1 + cameraZoom * eased : state.project.camera === "out" ? 1 + cameraZoom * (1 - eased) : 1;
+    let cameraX = 0;
+    let cameraY = 0;
+    if (state.project.camera === "pan_left") cameraX = -cameraZoom * size.width * (eased - .5);
+    if (state.project.camera === "pan_right") cameraX = cameraZoom * size.width * (eased - .5);
+    if (state.project.camera === "pan_up") cameraY = -cameraZoom * size.height * (eased - .5);
+    if (state.project.camera === "pan_down") cameraY = cameraZoom * size.height * (eased - .5);
+    ctx.translate(size.width / 2 + cameraX, size.height / 2 + cameraY);
+    ctx.scale(cameraScale, cameraScale);
+    ctx.translate(-size.width / 2, -size.height / 2);
+    const background = ctx.createLinearGradient(0, 0, 0, size.height);
+    background.addColorStop(0, "#112f59");
+    background.addColorStop(1, "#2b79a1");
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, size.width, size.height);
+    for (const layer of state.project.layers) {
+      if (!layer.visible || state.time < layer.start || state.time > layer.end) continue;
+      rememberImage(layer);
+      const visual = motionVisual(layer, state.time);
+      const effects = effectValues(layer, state.time);
+      ctx.save();
+      ctx.globalAlpha = clamp(visual.opacity, 0, 1);
+      ctx.translate(visual.x, visual.y);
+      if (layer.anchor === "bottom") ctx.translate(0, layer.height / 2);
+      if (layer.anchor === "top") ctx.translate(0, -layer.height / 2);
+      ctx.rotate(visual.rotation * Math.PI / 180);
+      ctx.scale(visual.scale, visual.scale);
+      if (layer.glow_enabled) {
+        ctx.shadowColor = hexToRgba(layer.glow_color, clamp(effects.glow, 0, 1) || .25);
+        ctx.shadowBlur = Number(layer.glow_radius || 18);
+      }
+      if (layer.shadow) {
+        ctx.shadowColor = `rgba(35,42,38,${clamp(Number(layer.shadow_opacity || .28), 0, 1)})`;
+        ctx.shadowBlur = Number(layer.shadow_blur || 8) + 7;
+        ctx.shadowOffsetX = Number(layer.shadow_distance || 7) / 2;
+        ctx.shadowOffsetY = Number(layer.shadow_distance || 7);
+      }
+      ctx.filter = `brightness(${Math.max(0, 100 + effects.brightness)}%)`;
+      const image = state.imageCache.get(layerImageSource(layer));
+      if (image && image.complete && image.naturalWidth) ctx.drawImage(image, -layer.width / 2, -layer.height / 2, layer.width, layer.height);
+      else drawPlaceholder(ctx, layer);
+      ctx.restore();
+      if (layer.id === state.selectedId) {
+        ctx.save();
+        ctx.translate(visual.x, visual.y);
+        ctx.rotate(visual.rotation * Math.PI / 180);
+        ctx.strokeStyle = "#f9f8ed";
+        ctx.setLineDash([12, 8]);
+        ctx.lineWidth = 3 / stage.scale;
+        ctx.strokeRect(-layer.width / 2, -layer.height / 2, layer.width, layer.height);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+    $("emptyPreview").style.display = state.project.layers.length ? "none" : "grid";
+  }
+  function renderLayers() {
+    const list = $("layersList");
+    list.innerHTML = "";
+    [...state.project.layers].reverse().forEach((layer) => {
+      rememberImage(layer);
+      const card = document.createElement("div");
+      card.className = `layer-card${layer.id === state.selectedId ? " selected" : ""}`;
+      card.dataset.id = layer.id;
+      const image = document.createElement("img");
+      image.className = "layer-thumb";
+      image.alt = "";
+      image.src = layerImageSource(layer) || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='40' height='40' fill='%238ca47c'/%3E%3Cpath d='M7 31l9-10 7 6 5-5 6 9z' fill='%23f8f3e7'/%3E%3C/svg%3E";
+      const text = document.createElement("div");
+      text.innerHTML = `<div class="layer-name"></div><span class="layer-meta"></span>`;
+      text.querySelector(".layer-name").textContent = layer.name;
+      text.querySelector(".layer-meta").textContent = `${layer.motion} · ${Math.round(layer.opacity * 100)}%`;
+      const lock = document.createElement("button");
+      lock.className = `lock-button${layer.position_locked ? " locked" : ""}`;
+      lock.textContent = layer.position_locked ? "🔒" : "⌑";
+      lock.title = layer.position_locked ? "Mở khóa vị trí" : "Khóa vị trí";
+      lock.setAttribute("aria-label", lock.title);
+      lock.addEventListener("click", (event) => {
+        event.stopPropagation();
+        checkpoint();
+        layer.position_locked = !layer.position_locked;
+        changed(layer.position_locked ? "Đã khóa vị trí lớp" : "Đã mở khóa vị trí lớp");
+      });
+      card.append(image, text, lock);
+      card.addEventListener("click", () => { selectLayer(layer.id); canvas.focus(); });
+      list.appendChild(card);
+    });
+  }
+  function renderTimeline() {
+    const duration = Math.max(.1, state.project.duration);
+    $("timelineRange").max = duration;
+    $("timelineRange").value = clamp(state.time, 0, duration);
+    $("timelineEndLabel").textContent = `${Math.round(duration)}s`;
+    $("timeLabel").textContent = `${formatTime(state.time)} / ${formatTime(duration)}`;
+    const tracks = $("timelineTracks");
+    tracks.innerHTML = "";
+    [...state.project.layers].reverse().forEach((layer) => {
+      const track = document.createElement("div");
+      track.className = "timeline-track";
+      const clip = document.createElement("div");
+      clip.style.cssText = `position:absolute;left:${layer.start / duration * 100}%;width:${Math.max(1, (layer.end - layer.start) / duration * 100)}%;height:100%;background:${layer.id === state.selectedId ? "#9caf7d" : "#c8d4ae"};border-radius:5px`;
+      const label = document.createElement("span");
+      label.textContent = layer.name;
+      clip.appendChild(label);
+      track.appendChild(clip);
+      track.addEventListener("click", () => selectLayer(layer.id));
+      tracks.appendChild(track);
+    });
+  }
+  function setControl(id, value) { const element = $(id); if (element) element.value = value; }
+  function toggleControls(disabled) {
+    ["motionSelect", "amplitudeInput", "periodInput", "anchorSelect", "loopInput", "resetMotionButton",
+      "xInput", "yInput", "widthInput", "heightInput", "rotationInput", "opacityInput", "startInput", "endInput", "lockInput", "shadowInput",
+      "presetSelect", "applyPresetButton", "resetEffectsButton", "brightnessInput", "flickerSelect", "flickerIntensityInput", "flickerSpeedInput",
+      "glowEnabledInput", "glowRadiusInput", "glowStrengthInput", "glowColorInput", "appearanceSelect", "appearanceDurationInput"].forEach((id) => { if ($(id)) $(id).disabled = disabled; });
+  }
+  function renderInspector() {
+    const layer = selectedLayer();
+    $("inspectorTitle").textContent = layer ? layer.name : "Chưa chọn lớp";
+    $("selectionHint").textContent = layer ? `${layer.motion} · ${layer.position_locked ? "đang khóa" : "có thể kéo thả"}` : "Chọn một lớp hoặc thêm ảnh để bắt đầu";
+    toggleControls(!layer);
+    if (!layer) return;
+    setControl("motionSelect", layer.motion); setControl("amplitudeInput", layer.amplitude); setControl("periodInput", layer.period); setControl("anchorSelect", layer.anchor);
+    $("loopInput").checked = !!layer.loop;
+    ["x", "y", "width", "height", "rotation", "start", "end"].forEach((key) => setControl(`${key}Input`, layer[key]));
+    setControl("opacityInput", Math.round(layer.opacity * 100)); $("lockInput").checked = !!layer.position_locked; $("shadowInput").checked = !!layer.shadow;
+    setControl("presetSelect", layer.effect_preset || "custom"); setControl("brightnessInput", layer.brightness); setControl("flickerSelect", layer.flicker);
+    setControl("flickerIntensityInput", layer.flicker_intensity); setControl("flickerSpeedInput", layer.flicker_speed); $("glowEnabledInput").checked = !!layer.glow_enabled;
+    setControl("glowRadiusInput", layer.glow_radius); setControl("glowStrengthInput", Math.round(layer.glow_strength * 100)); setControl("glowColorInput", layer.glow_color);
+    setControl("appearanceSelect", layer.appearance); setControl("appearanceDurationInput", layer.appearance_duration);
+    $("xInput").disabled = layer.position_locked; $("yInput").disabled = layer.position_locked;
+  }
+  function renderAll() {
+    renderLayers(); renderInspector(); renderTimeline(); renderCanvas();
+    $("aspectRatioSelect").value = state.project.aspect_ratio;
+    $("resolutionLabel").textContent = `${state.project.output_width} × ${outputHeight()}`;
+    $("cameraSelect").value = state.project.camera; $("zoomInput").value = state.project.zoom;
+    $("audioStartInput").value = state.project.audio_start;
+    $("clearAudioButton").disabled = !state.project.audio_source;
+    $("audioDurationLabel").textContent = state.project.audio_source ? `Audio ${Number(state.project.audio_duration || 0).toFixed(2)}s · video ${Number(state.project.duration || 0).toFixed(2)}s` : "Chưa chọn";
+    $("timelinePanel").classList.toggle("hidden", !state.timelineVisible);
+    $("timelineToggleButton").textContent = state.timelineVisible ? "Ẩn dòng thời gian" : "Hiện dòng thời gian";
+    $("undoButton").disabled = !state.undo.length; $("redoButton").disabled = !state.redo.length;
+    setStatus(state.dirty ? "Đã thay đổi · hãy lưu .pcut" : "Sẵn sàng chỉnh sửa");
+  }
+  function selectLayer(id) { state.selectedId = id || ""; renderAll(); }
+  function updateLayer(key, value, message = "Đã cập nhật lớp") {
+    const layer = selectedLayer();
+    if (!layer || (layer.position_locked && (key === "x" || key === "y"))) return;
+    if (layer[key] === value) return;
+    checkpoint(); layer[key] = value;
+    if (key !== "effect_preset" && ["brightness", "flicker", "flicker_intensity", "flicker_speed", "glow_enabled", "glow_color", "glow_radius", "glow_strength", "appearance", "appearance_duration", "shadow", "motion", "amplitude", "period", "phase", "loop", "anchor", "path_x", "path_y", "path_bend", "exit_x", "exit_y", "hold_time", "depth"].includes(key)) layer.effect_preset = "custom";
+    changed(message);
+  }
+  function bindLayerField(id, key, convert = (value) => value, event = "change") {
+    $(id).addEventListener(event, () => {
+      const value = convert($(id).type === "checkbox" ? $(id).checked : $(id).value);
+      updateLayer(key, value);
+    });
+  }
+  function resetMotion() {
+    const layer = selectedLayer(); if (!layer) return;
+    checkpoint(); Object.assign(layer, clone(motionDefaults)); layer.effect_preset = "custom"; changed("Đã đặt lại chuyển động về mặc định");
+  }
+  const presetValues = {
+    angel: { brightness: 12, glow_enabled: true, glow_color: "#ffd76a", glow_radius: 34, glow_strength: .65, flicker: "breath", flicker_intensity: 10, flicker_speed: 1.2 },
+    descent: { motion: "curve", amplitude: 18, period: 8, path_x: 0, path_y: -420, path_bend: 160, exit_x: 0, exit_y: 0, glow_enabled: true, glow_radius: 30, glow_strength: .55, appearance: "soft", appearance_duration: 1.2 },
+    candle: { brightness: 8, glow_enabled: true, glow_color: "#ffb45c", glow_radius: 24, glow_strength: .45, flicker: "strong", flicker_intensity: 18, flicker_speed: 1.6 },
+    moon: { brightness: -5, glow_enabled: true, glow_color: "#a8c9ff", glow_radius: 28, glow_strength: .38, flicker: "soft", flicker_intensity: 4, flicker_speed: .5 },
+    sweep: { glow_enabled: true, glow_color: "#ffe7a3", glow_radius: 18, glow_strength: .35, flicker: "sweep", flicker_intensity: 20, flicker_speed: 1.1 },
+    soft: { appearance: "soft", appearance_duration: 1.5 },
+  };
+  function applyPreset() {
+    const layer = selectedLayer(); if (!layer) return;
+    const preset = $("presetSelect").value;
+    checkpoint();
+    Object.assign(layer, clone(presetValues[preset] || effectDefaults));
+    layer.effect_preset = preset;
+    changed(`Đã áp dụng preset ${preset}`);
+  }
+  function resetEffects() {
+    const layer = selectedLayer(); if (!layer) return;
+    checkpoint(); Object.assign(layer, clone(effectDefaults)); layer.effect_preset = "custom"; changed("Đã đặt lại hiệu ứng");
+  }
+  function nudge(dx, dy) {
+    const layer = selectedLayer(); if (!layer || layer.position_locked) return;
+    checkpoint(); layer.x = clamp(layer.x + dx, -3200, 4800); layer.y = clamp(layer.y + dy, -3200, 4800); changed("Đã di chuyển lớp");
+  }
+  function moveLayer(direction) {
+    const layer = selectedLayer(); if (!layer) return;
+    const index = state.project.layers.indexOf(layer); const next = index + direction;
+    if (next < 0 || next >= state.project.layers.length) return;
+    checkpoint(); [state.project.layers[index], state.project.layers[next]] = [state.project.layers[next], state.project.layers[index]]; changed("Đã sắp xếp lớp");
+  }
+  function duplicateLayer() {
+    const layer = selectedLayer(); if (!layer) return;
+    checkpoint(); const copyLayer = clone(layer); copyLayer.id = crypto.randomUUID ? crypto.randomUUID().replaceAll("-", "") : `${Date.now()}${Math.random()}`; copyLayer.name += " · bản sao"; copyLayer.x += 25; copyLayer.y += 25;
+    const index = state.project.layers.indexOf(layer); state.project.layers.splice(index + 1, 0, copyLayer); state.selectedId = copyLayer.id; changed("Đã nhân bản lớp");
+  }
+  function deleteLayer() {
+    const layer = selectedLayer(); if (!layer) return;
+    checkpoint(); state.project.layers = state.project.layers.filter((item) => item.id !== layer.id); state.selectedId = state.project.layers.at(-1)?.id || ""; changed("Đã xóa lớp");
+  }
+  function base64FromDataUrl(dataUrl) { return dataUrl.includes(",") ? dataUrl.slice(dataUrl.indexOf(",") + 1) : dataUrl; }
+  function addImageFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => {
+        const size = canvasSize(); const scale = Math.min(1, 600 / image.naturalWidth, 600 / image.naturalHeight);
+        checkpoint(); const layer = baseLayer(file.name.replace(/\.[^/.]+$/, "").slice(0, 200));
+        layer.image = base64FromDataUrl(reader.result); layer.x = size.width / 2; layer.y = size.height / 2; layer.width = image.naturalWidth * scale; layer.height = image.naturalHeight * scale; layer.end = state.project.duration; layer.shadow = true;
+        state.project.layers.push(layer); state.selectedId = layer.id; changed(`Đã thêm ${file.name}`);
+      };
+      image.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  }
+  function addEmptyLayer() { checkpoint(); const layer = baseLayer("Lớp trống"); layer.end = state.project.duration; state.project.layers.push(layer); state.selectedId = layer.id; changed("Đã thêm lớp trống"); }
+  function updateLayerDuration(previousDuration) {
+    for (const layer of state.project.layers) {
+      if (Math.abs(Number(layer.end) - previousDuration) < .001) layer.end = state.project.duration;
+      layer.start = Math.min(layer.start, state.project.duration); layer.end = Math.max(layer.start, Math.min(layer.end, state.project.duration));
+    }
+  }
+  function setAudioDuration(duration) {
+    if (!Number.isFinite(duration) || duration <= 0) return;
+    const previous = state.project.duration;
+    state.project.audio_duration = duration; state.project.duration = Math.min(3600, state.project.audio_start + duration); updateLayerDuration(previous); state.time = Math.min(state.time, state.project.duration); renderAll();
+    setStatus(`Audio ${duration.toFixed(2)} giây · video ${state.project.duration.toFixed(2)} giây`, true);
+  }
+  function loadAudioUrl(source, data = "", mime = "") {
+    if (state.audioUrl) URL.revokeObjectURL(state.audioUrl);
+    state.audioUrl = "";
+    if (data) {
+      const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+      state.audioUrl = URL.createObjectURL(new Blob([bytes], { type: mime || "audio/mpeg" }));
+    } else state.audioUrl = source;
+    audioPlayer.src = state.audioUrl || "";
+    audioPlayer.load();
+    audioPlayer.onloadedmetadata = () => setAudioDuration(audioPlayer.duration);
+  }
+  function addAudioFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      checkpoint(); state.project.audio_source = `embedded://${file.name}`; state.project.audio_data = base64FromDataUrl(reader.result); state.project.audio_mime = file.type || "audio/mpeg"; loadAudioUrl(state.project.audio_source, state.project.audio_data, state.project.audio_mime); setStatus(`Đã chọn ${file.name} · đang đọc thời lượng`); renderAll();
+    };
+    reader.readAsDataURL(file);
+  }
+  function useAudioUrl() {
+    const source = $("audioUrlInput").value.trim();
+    if (!/^https?:\/\/[^\s]+$/i.test(source)) { showToast("URL âm thanh phải bắt đầu bằng http:// hoặc https://"); return; }
+    checkpoint(); state.project.audio_source = source; state.project.audio_data = ""; state.project.audio_mime = ""; loadAudioUrl(source); renderAll();
+  }
+  function clearAudio() {
+    checkpoint(); state.project.audio_source = ""; state.project.audio_data = ""; state.project.audio_mime = ""; state.project.audio_duration = 0; state.project.audio_start = 0; state.project.duration = 30; updateLayerDuration(3600); audioPlayer.pause(); audioPlayer.removeAttribute("src"); renderAll(); setStatus("Đã bỏ âm thanh", true);
+  }
+  function updateAudioStart() {
+    if (!state.project.audio_source) return;
+    const value = clamp($("audioStartInput").value, 0, Math.max(0, 3600 - state.project.audio_duration)); checkpoint(); const previous = state.project.duration; state.project.audio_start = value; state.project.duration = Math.min(3600, value + state.project.audio_duration); updateLayerDuration(previous); state.time = Math.min(state.time, state.project.duration); changed(`Âm thanh bắt đầu sau ${value.toFixed(1)} giây`);
+  }
+  function changeAspect() {
+    const ratio = $("aspectRatioSelect").value; if (ratio === state.project.aspect_ratio) return;
+    const before = canvasSize(); checkpoint(); state.project.aspect_ratio = ratio; const after = canvasSize();
+    state.project.output_width = ratio === "9:16" ? 1080 : 1920;
+    state.project.layers.forEach((layer) => { layer.x *= after.width / before.width; layer.y *= after.height / before.height; });
+    changed(`Đã đổi khung ${ratio}`);
+  }
+  function setCamera(key, value) { checkpoint(); state.project[key] = value; changed("Đã cập nhật máy quay"); }
+  function downloadProject() {
+    const blob = new Blob([JSON.stringify({ ...state.project, format: "paper-cut-studio", version: 2 }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob); const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${(state.project.title || "paper-cut-project").replace(/[^\w\-]+/g, "-")}.pcut`; anchor.click(); URL.revokeObjectURL(url); state.dirty = false; renderAll(); setStatus("Đã tải dự án .pcut", true);
+  }
+  function normalizeLayer(raw) { return { ...baseLayer(raw?.name || "Lớp giấy"), ...(raw || {}) }; }
+  function validateProject(data) {
+    if (!data || data.format !== "paper-cut-studio" || ![1, 2].includes(data.version)) throw new Error("File không phải dự án Paper Cut Studio phiên bản 1 hoặc 2.");
+    if (!Array.isArray(data.layers) || data.layers.length > 150) throw new Error("Dự án có tối đa 150 lớp.");
+    return { ...newProject(data.aspect_ratio === "9:16" ? "9:16" : "16:9"), ...data, layers: data.layers.map(normalizeLayer) };
+  }
+  function openProjectFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = validateProject(JSON.parse(reader.result));
+        state.project = data; state.selectedId = data.layers.at(-1)?.id || ""; state.time = 0; state.undo = []; state.redo = []; state.dirty = false;
+        if (data.audio_source) loadAudioUrl(data.audio_source, data.audio_data, data.audio_mime);
+        else audioPlayer.removeAttribute("src");
+        renderAll(); setStatus(`Đã mở ${file.name}`, true);
+      } catch (error) { showToast(error.message || "Không mở được dự án"); }
+    };
+    reader.readAsText(file);
+  }
+  function createNewProject() {
+    if (state.dirty && !window.confirm("Dự án chưa lưu. Tạo dự án mới?")) return;
+    state.project = newProject($("aspectRatioSelect").value); state.selectedId = ""; state.time = 0; state.undo = []; state.redo = []; state.dirty = false; audioPlayer.removeAttribute("src"); renderAll(); setStatus("Đã tạo dự án mới", true);
+  }
+  function seek(value) { state.time = clamp(value, 0, state.project.duration); renderTimeline(); renderCanvas(); syncAudio(); }
+  function syncAudio() {
+    if (!state.project.audio_source) return;
+    const relative = state.time - state.project.audio_start;
+    if (relative <= 0) { audioPlayer.pause(); audioPlayer.currentTime = 0; return; }
+    try { audioPlayer.currentTime = relative; } catch (_) { /* metadata may still be loading */ }
+    if (state.playing) audioPlayer.play().catch(() => {}); else audioPlayer.pause();
+  }
+  function animationFrame(timestamp) {
+    if (!state.playing) return;
+    if (!state.lastFrame) state.lastFrame = timestamp;
+    state.time += (timestamp - state.lastFrame) / 1000; state.lastFrame = timestamp;
+    if (state.time >= state.project.duration) { state.time = state.project.duration; state.playing = false; audioPlayer.pause(); $("playButton").textContent = "▶"; }
+    renderTimeline(); renderCanvas();
+    if (state.playing) requestAnimationFrame(animationFrame);
+  }
+  function togglePlay() {
+    state.playing = !state.playing; $("playButton").textContent = state.playing ? "Ⅱ" : "▶"; state.lastFrame = 0; syncAudio();
+    if (state.playing) requestAnimationFrame(animationFrame);
+  }
+  function pointToScene(event) {
+    if (!state.stage) return null;
+    const rect = canvas.getBoundingClientRect(); const x = event.clientX - rect.left; const y = event.clientY - rect.top;
+    if (x < state.stage.x || x > state.stage.x + state.stage.width || y < state.stage.y || y > state.stage.y + state.stage.height) return null;
+    return { x: (x - state.stage.x) / state.stage.scale, y: (y - state.stage.y) / state.stage.scale };
+  }
+  function hitTest(point) {
+    if (!point) return "";
+    for (let index = state.project.layers.length - 1; index >= 0; index -= 1) {
+      const layer = state.project.layers[index]; if (!layer.visible || state.time < layer.start || state.time > layer.end) continue;
+      const visual = motionVisual(layer, state.time); const angle = -visual.rotation * Math.PI / 180;
+      const dx = point.x - visual.x; const dy = point.y - visual.y;
+      const localX = dx * Math.cos(angle) - dy * Math.sin(angle); const localY = dx * Math.sin(angle) + dy * Math.cos(angle);
+      if (Math.abs(localX) <= layer.width / 2 && Math.abs(localY) <= layer.height / 2) return layer.id;
+    }
+    return "";
+  }
+  function pointerDown(event) {
+    const point = pointToScene(event); const id = hitTest(point); selectLayer(id); canvas.focus();
+    if (!id) return;
+    const layer = selectedLayer(); if (!layer || layer.position_locked) return;
+    state.drag = { x: point.x, y: point.y, snapshot: clone(state.project) }; canvas.setPointerCapture(event.pointerId);
+  }
+  function pointerMove(event) {
+    if (!state.drag) return; const point = pointToScene(event); if (!point) return;
+    const layer = selectedLayer(); if (!layer) return;
+    layer.x = clamp(layer.x + point.x - state.drag.x, -3200, 4800); layer.y = clamp(layer.y + point.y - state.drag.y, -3200, 4800); state.drag.x = point.x; state.drag.y = point.y; state.project.layers[state.project.layers.indexOf(layer)] = layer; state.dirty = true; renderInspector(); renderCanvas(); renderLayers();
+  }
+  function pointerUp() {
+    if (!state.drag) return; state.undo.push(state.drag.snapshot); state.redo = []; state.drag = null; renderAll(); setStatus("Đã di chuyển lớp · chưa lưu", true);
+  }
+  function undo() { if (!state.undo.length) return; state.redo.push(clone(state.project)); state.project = state.undo.pop(); state.selectedId = state.project.layers.some((l) => l.id === state.selectedId) ? state.selectedId : state.project.layers.at(-1)?.id || ""; renderAll(); setStatus("Đã hoàn tác", true); }
+  function redo() { if (!state.redo.length) return; state.undo.push(clone(state.project)); state.project = state.redo.pop(); renderAll(); setStatus("Đã làm lại", true); }
+  function switchTab(tab) {
+    document.querySelectorAll(".tab-button").forEach((button) => button.classList.toggle("active", button.dataset.tab === tab));
+    document.querySelectorAll(".tab-page").forEach((page) => page.classList.toggle("active", page.dataset.page === tab));
+  }
+  function setupMotionOptions() { motionOptions.forEach(([label, value]) => { const option = document.createElement("option"); option.textContent = label; option.value = value; $("motionSelect").appendChild(option); }); }
+  function setupEvents() {
+    setupMotionOptions();
+    $("newProjectButton").addEventListener("click", createNewProject); $("openProjectButton").addEventListener("click", () => $("projectFileInput").click()); $("saveProjectButton").addEventListener("click", downloadProject);
+    $("projectFileInput").addEventListener("change", (event) => { if (event.target.files[0]) openProjectFile(event.target.files[0]); event.target.value = ""; });
+    $("imageFileInput").addEventListener("change", (event) => { [...event.target.files].forEach(addImageFile); event.target.value = ""; }); $("audioFileInput").addEventListener("change", (event) => { if (event.target.files[0]) addAudioFile(event.target.files[0]); event.target.value = ""; });
+    $("clearAudioButton").addEventListener("click", clearAudio); $("addEmptyLayerButton").addEventListener("click", addEmptyLayer); $("duplicateLayerButton").addEventListener("click", duplicateLayer); $("deleteLayerButton").addEventListener("click", deleteLayer);
+    $("moveLayerUpButton").addEventListener("click", () => moveLayer(1)); $("moveLayerDownButton").addEventListener("click", () => moveLayer(-1)); $("undoButton").addEventListener("click", undo); $("redoButton").addEventListener("click", redo);
+    $("timelineToggleButton").addEventListener("click", () => { state.timelineVisible = !state.timelineVisible; renderAll(); }); $("playButton").addEventListener("click", togglePlay); $("timelineRange").addEventListener("input", (event) => seek(event.target.value));
+    $("aspectRatioSelect").addEventListener("change", changeAspect); $("cameraSelect").addEventListener("change", (event) => setCamera("camera", event.target.value)); $("zoomInput").addEventListener("change", (event) => setCamera("zoom", clamp(event.target.value, 0, 30)));
+    $("audioStartInput").addEventListener("change", updateAudioStart); $("useAudioUrlButton").addEventListener("click", useAudioUrl);
+    $("motionSelect").addEventListener("change", (event) => { updateLayer("motion", event.target.value); }); $("resetMotionButton").addEventListener("click", resetMotion);
+    bindLayerField("amplitudeInput", "amplitude", (value) => clamp(value, 0, 500)); bindLayerField("periodInput", "period", (value) => clamp(value, .1, 3600)); bindLayerField("anchorSelect", "anchor"); bindLayerField("loopInput", "loop");
+    ["x", "y", "width", "height", "rotation", "start", "end"].forEach((key) => bindLayerField(`${key}Input`, key, (value) => Number(value))); bindLayerField("opacityInput", "opacity", (value) => clamp(value, 0, 100) / 100); bindLayerField("lockInput", "position_locked"); bindLayerField("shadowInput", "shadow");
+    bindLayerField("brightnessInput", "brightness", (value) => clamp(value, -100, 100)); bindLayerField("flickerSelect", "flicker"); bindLayerField("flickerIntensityInput", "flicker_intensity", (value) => clamp(value, 0, 100)); bindLayerField("flickerSpeedInput", "flicker_speed", (value) => clamp(value, .1, 20));
+    bindLayerField("glowEnabledInput", "glow_enabled"); bindLayerField("glowRadiusInput", "glow_radius", (value) => clamp(value, 0, 160)); bindLayerField("glowStrengthInput", "glow_strength", (value) => clamp(value, 0, 100) / 100); bindLayerField("glowColorInput", "glow_color"); bindLayerField("appearanceSelect", "appearance"); bindLayerField("appearanceDurationInput", "appearance_duration", (value) => clamp(value, 0, 3600));
+    $("applyPresetButton").addEventListener("click", applyPreset); $("resetEffectsButton").addEventListener("click", resetEffects);
+    document.querySelectorAll(".tab-button").forEach((button) => button.addEventListener("click", () => switchTab(button.dataset.tab)));
+    canvas.addEventListener("pointerdown", pointerDown); canvas.addEventListener("pointermove", pointerMove); canvas.addEventListener("pointerup", pointerUp); canvas.addEventListener("pointercancel", pointerUp);
+    window.addEventListener("resize", renderCanvas);
+    window.addEventListener("keydown", (event) => {
+      if (!selectedLayer() || ["INPUT", "SELECT", "TEXTAREA", "BUTTON"].includes(document.activeElement?.tagName)) return;
+      const step = event.shiftKey ? 25 : 5;
+      if (event.key === "ArrowLeft") { event.preventDefault(); nudge(-step, 0); }
+      if (event.key === "ArrowRight") { event.preventDefault(); nudge(step, 0); }
+      if (event.key === "ArrowUp") { event.preventDefault(); nudge(0, -step); }
+      if (event.key === "ArrowDown") { event.preventDefault(); nudge(0, step); }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); event.shiftKey ? redo() : undo(); }
+    });
+  }
+  setupEvents(); renderAll();
+})();
