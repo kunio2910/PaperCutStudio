@@ -1,6 +1,6 @@
 # Paper Cut Studio Lite
 
-Bản chỉnh sửa dự án chạy trực tiếp trên trình duyệt, không cần cài Python và không có chức năng xuất MP4.
+Bản chỉnh sửa dự án chạy trực tiếp trên trình duyệt, không cần cài Python. Có cảnh mẫu nhiều lớp, chỉnh chuyển động/hiệu ứng, lưu/mở dự án `.pcut` và xuất video bằng bộ mã hóa sẵn có của trình duyệt.
 
 ## Chạy thử
 
@@ -16,4 +16,8 @@ Sau đó mở `http://localhost:4173`.
 
 Nút `Lưu .pcut` tạo đúng schema `paper-cut-studio`, phiên bản 2. Ảnh được nhúng Base64 giống Desktop. Âm thanh tải lên cũng được nhúng trong trường `audio_data`; Desktop sẽ tạm giải mã trường này để preview và xuất MP4.
 
-Bản Lite hỗ trợ lớp, khóa vị trí, phím mũi tên, chuyển động, camera, preset/hiệu ứng, timeline, audio preview và lưu/mở `.pcut`. Xuất MP4 vẫn thực hiện trên Paper Cut Studio Desktop.
+Bản Lite hỗ trợ lớp, ẩn/hiện, khóa vị trí, kéo để sắp xếp, phím tắt, chuyển động, camera, thời lượng, độ phân giải, fps, preset và hiệu ứng mở rộng, timeline lặp, audio preview và lưu/mở `.pcut`.
+
+Phím tắt: `Ctrl+N` dự án mới, `Ctrl+O` mở, `Ctrl+S` lưu, `Ctrl+E` xuất video, `Ctrl+Z` hoàn tác, `Ctrl+Y` làm lại, `Ctrl+D` nhân lớp, `Ctrl+I` thêm ảnh, `Delete` xóa lớp, `Space` phát/dừng và `F1` xem gợi ý.
+
+Nút **Xuất video** dùng MediaRecorder của trình duyệt: lưu MP4 khi codec MP4 được hỗ trợ, nếu không sẽ lưu WebM. Âm thanh đi theo video khi trình duyệt cho phép thu từ nguồn đã chọn; URL âm thanh bên ngoài có thể cần quyền CORS. Desktop vẫn cung cấp quy trình xuất MP4 H.264 riêng.

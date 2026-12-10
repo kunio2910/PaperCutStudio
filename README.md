@@ -55,7 +55,7 @@ Phím tắt: Ctrl+N cảnh mẫu mới; Ctrl+O mở; Ctrl+S lưu; Ctrl+Shift+S l
 
 ## Bản web Lite
 
-Thư mục `web-lite` chứa bản chỉnh sửa chạy trực tiếp trên trình duyệt. Bản này giữ các thao tác lớp, chuyển động, camera, hiệu ứng, timeline, xem trước âm thanh và lưu/mở dự án `.pcut`, nhưng không xuất MP4. File `.pcut` tạo từ web dùng chung schema phiên bản 2 với Desktop; ảnh và âm thanh tải lên được nhúng để có thể mở lại trên Desktop. Xem hướng dẫn tại `web-lite/README.md`.
+Thư mục `web-lite` chứa bản chỉnh sửa chạy trực tiếp trên trình duyệt. Bản này hỗ trợ cảnh mẫu, thao tác lớp, chuyển động và hiệu ứng mở rộng, camera, định dạng xuất, preview lặp và xuất video theo codec trình duyệt hỗ trợ (MP4 hoặc WebM). File `.pcut` tạo từ web dùng chung schema phiên bản 2 với Desktop; ảnh và âm thanh tải lên được nhúng để có thể mở lại trên Desktop. Xem hướng dẫn tại `web-lite/README.md`.
 
 ## Mã nguồn
 
