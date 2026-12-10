@@ -1,0 +1,118 @@
+<!doctype html><meta charset="utf-8"><title>Web Lite recovery integration test</title>
+<pre id="result">RUNNING</pre><iframe id="app" src="../web-lite/index.html" style="width:1500px;height:1000px"></iframe>
+<script>
+let stage = 0, assertions = 0, previousId = "", expectedImage = "", expectedAudio = "";
+const frame = document.getElementById("app");
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+function check(value, message) { assertions++; if (!value) throw new Error(message); }
+async function until(fn, message) {
+  for (let i = 0; i < 160; i++) { if (await fn()) return; await delay(25); }
+  throw new Error("Timeout: " + message);
+}
+frame.addEventListener("load", async () => {
+  try {
+    document.getElementById("result").textContent = "RUNNING stage " + stage;
+    const win = frame.contentWindow, doc = win.document, $ = id => doc.getElementById(id);
+    const choose = (id, value) => { $(id).value = value; $(id).dispatchEvent(new win.Event("change", {bubbles:true})); };
+    const unloadWarning = () => { const event = new win.Event("beforeunload", {cancelable:true}); win.dispatchEvent(event); return event.defaultPrevented; };
+    const upload = (id, file) => { const transfer = new win.DataTransfer(); transfer.items.add(file); $(id).files = transfer.files; $(id).dispatchEvent(new win.Event("change", {bubbles:true})); };
+    const snapshots = () => win.PCSRecovery.list(null);
+    win.HTMLAnchorElement.prototype.click = function() {}; // Test a requested download without creating user files.
+    if (stage === 0) {
+      const image = doc.createElement("canvas"); image.width = image.height = 16;
+      image.getContext("2d").fillStyle = "red"; image.getContext("2d").fillRect(0,0,16,16);
+      const blob = await new Promise(resolve => image.toBlob(resolve, "image/png"));
+      document.getElementById("result").textContent = "RUNNING image import";
+      upload("imageFileInput", new win.File([blob], "Giấy phục hồi.png", {type:"image/png"}));
+      await until(() => doc.querySelectorAll(".layer-card").length === 1, "PNG import");
+      document.getElementById("result").textContent = "RUNNING audio import";
+      choose("motionRecipeSelect", "leaf_fall"); $("applyMotionRecipeButton").click();
+      choose("widthInput", "321"); choose("xInput", "777");
+      const wav = new ArrayBuffer(44+1600); const view = new DataView(wav);
+      function word(offset, value) { [...value].forEach((c,i) => view.setUint8(offset+i,c.charCodeAt(0))); }
+      word(0,"RIFF");view.setUint32(4,36+1600,true);word(8,"WAVE");word(12,"fmt ");view.setUint32(16,16,true);
+      view.setUint16(20,1,true);view.setUint16(22,1,true);view.setUint32(24,8000,true);view.setUint32(28,16000,true);
+      view.setUint16(32,2,true);view.setUint16(34,16,true);word(36,"data");view.setUint32(40,1600,true);
+      upload("audioFileInput", new win.File([wav],"Âm thanh.wav",{type:"audio/wav"}));
+      document.getElementById("result").textContent = "RUNNING autosave media";
+      await until(async () => (await snapshots()).some(r => r.project.audio_data && r.project.layers[0]?.width === 321), "autosave media");
+      let record = (await snapshots())[0]; previousId = record.id;
+      expectedImage = record.project.layers[0].image; expectedAudio = record.project.audio_data;
+      check(!!expectedImage && !!expectedAudio, "Image and audio embedded in recovery");
+      check(record.project.layers[0].motion === "leaf_fall", "Motion parameters autosave");
+      check(unloadWarning(), "Unsaved changes warn before closing");
+      if (win.navigator.locks) {
+        const other = document.createElement("iframe"); other.hidden = true; other.src = "../web-lite/index.html";
+        const loaded = new Promise(resolve => { other.onload = resolve; });
+        document.body.appendChild(other); await loaded;
+        check(!(await other.contentWindow.PCSRecovery.list(null)).some(r => r.id === previousId), "Another active tab cannot offer this tab's recovery");
+        other.remove();
+      }
+      let prompts = 0; win.confirm = () => { prompts++; return false; };
+      const replacement = {format:"paper-cut-studio",version:2,title:"Replacement",duration:30,layers:[]};
+      upload("projectFileInput", new win.File([JSON.stringify(replacement)],"other.pcut",{type:"application/json"}));
+      await until(() => prompts === 1, "open guard");
+      check($("widthInput").value === "321", "Cancel open preserves current project");
+      $("newProjectButton").click(); await until(() => prompts === 2, "new guard");
+      check(doc.querySelectorAll(".layer-card").length === 1, "Cancel new preserves layers");
+      check((await snapshots()).some(r => r.id === previousId), "Cancel preserves recovery snapshot");
+      $("saveProjectButton").click();
+      check(!unloadWarning(), "Download clears dirty state");
+      doc.querySelector('.tab-button[data-tab="properties"]').click();
+      $("widthInput").focus(); $("widthInput").value = "444";
+      $("widthInput").dispatchEvent(new win.Event("input",{bubbles:true}));
+      check(unloadWarning(), "An uncommitted edit warns before closing");
+      await until(async () => (await snapshots()).some(r => r.id === previousId && r.project.layers[0]?.width === 444), "pending editor autosave");
+      check(doc.activeElement === $("widthInput"), "Autosave preserves typing focus");
+      choose("widthInput", "321"); $("widthInput").blur();
+      $("undoButton").click(); check(unloadWarning(), "Undo after save marks project dirty");
+      $("redoButton").click(); check(unloadWarning(), "Redo marks project dirty");
+      await until(async () => (await snapshots()).some(r => r.project.layers[0]?.width === 321 && r.project.audio_data), "save settled");
+      await delay(50);
+      const save = win.PCSRecovery.save;
+      win.PCSRecovery.save = async () => { throw new win.DOMException("Quota full", "QuotaExceededError"); };
+      choose("widthInput", "555");
+      await until(() => $("autosaveStatus").textContent.includes("chưa thành công"), "storage failure status");
+      record = (await snapshots()).find(r => r.id === previousId);
+      check(record.project.layers[0].width === 321, "Failed write preserves previous snapshot");
+      check(unloadWarning(), "Storage failure retains unsaved state");
+      win.PCSRecovery.save = save;
+      choose("widthInput", "666");
+      await until(async () => (await snapshots()).some(r => r.id === previousId && r.project.layers[0]?.width === 666), "storage retry");
+      check($("autosaveStatus").textContent.startsWith("Tự lưu:"), "Autosave recovers after failure");
+      stage = 1;
+      win.location.reload();
+    } else {
+      await until(() => !$("recoveryBanner").hidden, "recovery banner after reload");
+      check([...$("recoverySelect").options].some(o => o.value === previousId), "Previous session is discoverable");
+      $("recoverySelect").value = previousId; $("restoreRecoveryButton").click();
+      await until(() => $("widthInput").value === "666", "project restoration");
+      check($("motionSelect").value === "leaf_fall", "Restores motion");
+      check($("xInput").value === "777", "Restores layer position");
+      check(unloadWarning(), "Recovered project requires saving");
+      await until(async () => (await snapshots()).some(r => r.id !== previousId && r.project.layers[0]?.width === 666), "restored project autosave");
+      let restored = (await snapshots()).find(r => r.id !== previousId && r.project.layers[0]?.width === 666);
+      check(restored.project.layers[0].image === expectedImage, "Image survives reload and restore");
+      check(restored.project.audio_data === expectedAudio, "Audio survives reload and restore");
+      const before = $("widthInput").value;
+      await win.PCSRecovery.save("bad-recovery",{format:"invalid"},"",0);
+      $("showRecoveryButton").click();
+      await until(() => [...$("recoverySelect").options].some(o => o.value === "bad-recovery"), "corrupt entry listed");
+      $("recoverySelect").value = "bad-recovery"; $("restoreRecoveryButton").click();
+      await until(() => $("statusText").textContent.includes("Chưa khôi phục được"), "corrupt recovery rejected");
+      check($("widthInput").value === before, "Corrupt recovery preserves current project");
+      check(!!await win.PCSRecovery.read("bad-recovery"), "Corrupt recovery is retained for inspection");
+      win.confirm = () => true; $("deleteRecoveryButton").click();
+      await until(async () => !await win.PCSRecovery.read("bad-recovery"), "delete selected recovery");
+      check($("widthInput").value === before, "Deleting recovery preserves current layer");
+      const replacement = {format:"paper-cut-studio",version:2,title:"Replacement",duration:30,layers:[]};
+      upload("projectFileInput",new win.File([JSON.stringify(replacement)],"replace.pcut",{type:"application/json"}));
+      await until(() => $("statusText").textContent.includes("Đã mở replace.pcut"), "confirmed replacement");
+      check(doc.querySelectorAll(".layer-card").length === 0, "Confirmed open replaces project");
+      check($("audioPlayer").paused && $("playButton").textContent === "▶", "Replacement stops previous playback");
+      check(!unloadWarning(), "Opened project starts clean");
+      document.getElementById("result").textContent = "PASS: " + assertions + " recovery browser assertions";
+    }
+  } catch (error) { document.getElementById("result").textContent = "FAIL: " + error.stack; }
+});
+</script>

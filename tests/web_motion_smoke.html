@@ -1,0 +1,60 @@
+<!doctype html><meta charset="utf-8"><title>Web Lite motion integration test</title>
+<pre id="result">RUNNING</pre><iframe id="app" src="../web-lite/index.html" style="width:1500px;height:1000px"></iframe>
+<script>
+let stage = 0, savedKey = "", assertions = 0;
+const frame = document.getElementById("app");
+function check(value, message) { assertions++; if (!value) throw new Error(message); }
+frame.addEventListener("load", async () => {
+  try {
+    const win = frame.contentWindow, doc = win.document, $ = id => doc.getElementById(id);
+    const choose = (id, value) => { $(id).value = value; $(id).dispatchEvent(new win.Event("change", {bubbles:true})); };
+    check($("motionSelect").options.length === 19, "All motion options load");
+    if (stage === 0) {
+      check($("saveMotionRecipeButton").disabled, "Saving requires a layer");
+      $("addEmptyLayerButton").click();
+      for (const key of ["leaf_fall", "butterfly", "spring", "pendulum", "orbit", "shake", "walk", "stagger"]) {
+        choose("motionRecipeSelect", key); $("applyMotionRecipeButton").click();
+        check($("motionSelect").value === key, "Apply " + key);
+        check(!$("defaultMotionRecipeButton").disabled, "Default button enabled");
+      }
+      choose("motionRecipeSelect", "leaf_fall"); $("applyMotionRecipeButton").click();
+      check(win.getComputedStyle($("motionParam_damping").parentElement).display === "none", "Irrelevant parameters are hidden");
+      check(win.getComputedStyle($("motionParam_travel_y").parentElement).display !== "none", "Motion parameters are visible");
+      choose("motionParam_travel_y", "555");
+      win.prompt = () => "Lá mùa thu";
+      $("saveMotionRecipeButton").click();
+      savedKey = $("motionRecipeSelect").value;
+      check(savedKey.startsWith("user_"), "Personal recipe selected");
+      let data = JSON.parse(win.localStorage.getItem("paper-cut-studio-motion-presets-v1"));
+      check(data.presets[savedKey].values.travel_y === 555, "Edited value persists");
+      choose("motionParam_turn", "42"); $("updateMotionRecipeButton").click();
+      data = JSON.parse(win.localStorage.getItem("paper-cut-studio-motion-presets-v1"));
+      check(data.presets[savedKey].values.turn === 42, "Personal recipe updates");
+      $("defaultMotionRecipeButton").click();
+      check($("motionParam_travel_y").value === "350", "Factory default restored");
+      $("undoButton").click();
+      check($("motionParam_turn").value === "42", "Reset can be undone");
+      choose("anchorSelect", "custom"); choose("motionParam_anchor_x", "25");
+      check($("motionParam_anchor_x").value === "25", "Custom pivot editable");
+      stage = 1; win.location.reload();
+    } else {
+      check(Array.from($("motionRecipeSelect").options).some(o => o.value === savedKey), "Personal recipe survives reload");
+      $("addEmptyLayerButton").click();
+      choose("motionRecipeSelect", savedKey); $("applyMotionRecipeButton").click();
+      check($("motionParam_travel_y").value === "555", "Saved recipe reusable in a new project");
+      check($("motionParam_turn").value === "42", "Updated parameters restored");
+      $("duplicateLayerButton").click();
+      doc.querySelectorAll(".layer-card")[1].click();
+      choose("motionRecipeSelect", "stagger"); $("applyMotionRecipeButton").click();
+      choose("motionParam_stagger_step", ".4"); $("staggerLayersButton").click();
+      doc.querySelectorAll(".layer-card")[0].click();
+      check($("motionParam_motion_delay").value === "0.4", "Layers stagger by configured interval");
+      choose("motionRecipeSelect", savedKey); $("applyMotionRecipeButton").click();
+      $("deleteMotionRecipeButton").click();
+      check(!JSON.parse(win.localStorage.getItem("paper-cut-studio-motion-presets-v1")).presets[savedKey], "Delete persists");
+      check($("motionParam_travel_y").value === "555", "Deleting a recipe preserves layer parameters");
+      document.getElementById("result").textContent = "PASS: " + assertions + " browser assertions";
+    }
+  } catch (error) { document.getElementById("result").textContent = "FAIL: " + error.stack; }
+});
+</script>
