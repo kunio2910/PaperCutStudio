@@ -48,6 +48,7 @@
   function selectedLayer() { return state.project.layers.find((layer) => layer.id === state.selectedId) || null; }
   function setStatus(text, toast = false) {
     $("statusText").textContent = text;
+    $("statusText").title = text;
     if (toast) showToast(text);
   }
   let toastTimer = 0;
@@ -749,18 +750,20 @@
     return { ...project, layers };
   }
   function openProjectFile(file) {
-    if (file.size > 250_000_000) { showToast("Dự án vượt quá giới hạn 250 MB."); return; }
+    if (file.size > 250_000_000) { setStatus(`Không mở được ${file.name}: dự án vượt quá giới hạn 250 MB.`, true); return; }
     if (state.dirty && !window.confirm("Dự án chưa lưu. Mở tệp khác?")) return;
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const data = validateProject(JSON.parse(reader.result));
+        const text = String(reader.result || "").replace(/^\uFEFF/, "");
+        const data = validateProject(JSON.parse(text));
         state.project = data; state.selectedId = data.layers.at(-1)?.id || ""; state.time = 0; state.undo = []; state.redo = []; state.dirty = false;
         if (data.audio_source) loadAudioUrl(data.audio_source, data.audio_data, data.audio_mime);
         else detachAudio();
         renderAll(); setStatus(`Đã mở ${file.name}`, true);
-      } catch (error) { showToast(error.message || "Không mở được dự án"); }
+      } catch (error) { setStatus(`Không mở được ${file.name}: ${error.message || "tệp dự án không hợp lệ"}`, true); }
     };
+    reader.onerror = () => setStatus(`Không đọc được tệp ${file.name}. Hãy chọn lại tệp và thử mở lại.`, true);
     reader.readAsText(file);
   }
   function createNewProject() {

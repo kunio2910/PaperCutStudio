@@ -4,7 +4,7 @@ Bản chỉnh sửa dự án chạy trực tiếp trên trình duyệt, không c
 
 ## Chạy thử
 
-Mở `index.html` bằng trình duyệt hiện đại. Nếu trình duyệt chặn một số thao tác file khi mở trực tiếp, chạy một máy chủ tĩnh đơn giản trong thư mục `web-lite`:
+Mở `index.html` bằng trình duyệt hiện đại. Nếu vừa cập nhật ứng dụng mà trang vẫn hiện phiên bản cũ, tải lại mạnh bằng `Ctrl+F5`. Khi `.pcut` không mở được, nội dung lỗi đầy đủ sẽ hiện ở thanh trạng thái phía trên. Nếu trình duyệt chặn một số thao tác file khi mở trực tiếp, chạy một máy chủ tĩnh đơn giản trong thư mục `web-lite`:
 
 ```powershell
 python -m http.server 4173
