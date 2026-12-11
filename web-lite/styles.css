@@ -112,14 +112,6 @@ h3 { font-size: 14px; margin-bottom: 9px; }
 .timeline-tracks { display: grid; gap: 5px; max-height: 126px; overflow: auto; }
 .timeline-track { height: 25px; position: relative; border-radius: 5px; background: #edf0e4; overflow: hidden; }
 .timeline-track span { position: absolute; top: 3px; left: 7px; color: #5b694f; font-size: 12px; white-space: nowrap; }
-.scene-strip-wrap { border-top: 1px solid var(--line); padding: 10px 12px 8px; }
-.scene-strip-heading { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-bottom: 7px; }
-.scene-strip-actions { display: flex; gap: 5px; margin-left: auto; flex-wrap: wrap; }
-.scene-strip { display: flex; gap: 6px; min-width: 0; overflow-x: auto; padding-bottom: 2px; }
-.scene-card { flex: 1 1 0; min-width: 150px; text-align: left; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper-strong); color: var(--ink); cursor: pointer; }
-.scene-card.active { border: 2px solid var(--olive); background: var(--olive-light); }
-.scene-card strong, .scene-card small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.scene-card small { color: var(--muted); margin-top: 3px; }
 
 .right-panel { min-width: 0; }
 .inspector-title { padding-right: 12px; }
@@ -141,6 +133,10 @@ input:focus, select:focus { outline: none; border-color: var(--olive); box-shado
 .lock-row { color: #8b6825; }
 .help-text { color: var(--muted); font-size: 13px; }
 .effect-section { display: grid; gap: 10px; padding-top: 14px; margin-top: 2px; border-top: 1px solid var(--line); }
+.effect-section h3 { cursor: pointer; padding: 8px 9px; margin: 0; border-radius: 6px; background: #e8ecd9; }
+.effect-section h3::before { content: "▾"; display: inline-block; width: 18px; color: var(--olive); }
+.effect-section.collapsed h3::before { content: "▸"; }
+.effect-section.collapsed > :not(h3) { display: none; }
 .audio-card { display: grid; gap: 11px; padding: 13px; border: 1px solid #d8dfc6; border-radius: 10px; background: #f4f7ed; }
 .audio-card-heading { justify-content: space-between; font-weight: 700; }
 .format-card { background: #f7f5ef; border-color: var(--line); }
@@ -175,7 +171,3 @@ input:focus, select:focus { outline: none; border-color: var(--olive); box-shado
   .time-label { margin-left: auto; }
   .form-grid.two-columns { grid-template-columns: 1fr; }
 }
-:root [hidden] { display: none !important; }
-.recovery-banner { padding: 12px 16px; border-color: #92a56f; }
-.recovery-banner label { display: grid; gap: 5px; margin-bottom: 10px; }
-#autosaveStatus { margin: 0; }

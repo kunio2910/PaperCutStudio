@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Paper Cut Studio Lite - chỉnh sửa dự án giấy trên trình duyệt">
   <title>Paper Cut Studio Lite</title>
-  <link rel="stylesheet" href="styles.css?v=20261210c">
+  <link rel="stylesheet" href="styles.css?v=20261211c">
 </head>
 <body>
   <header class="topbar">
@@ -13,28 +13,20 @@
       <div class="brand-mark">✦</div>
       <div>
         <div class="brand-title">Paper Cut Studio <span>Lite</span></div>
-        <div class="brand-subtitle">Chỉnh sửa ở mọi nơi · Xuất MP4 trên Desktop</div>
+        <div class="brand-subtitle">Chỉnh sửa và xuất video ngay trên trình duyệt</div>
       </div>
     </div>
     <div class="top-actions">
+      <button id="sampleSceneButton" class="button subtle">Cảnh mẫu</button>
       <button id="newProjectButton" class="button subtle">Dự án mới</button>
       <button id="openProjectButton" class="button subtle">Mở dự án</button>
       <button id="saveProjectButton" class="button primary">Lưu .pcut</button>
-      <button id="showRecoveryButton" class="button subtle">Khôi phục</button>
+      <button id="exportVideoButton" class="button outline">Xuất video</button>
       <input id="projectFileInput" type="file" accept=".pcut,application/json" hidden>
     </div>
   </header>
 
   <main class="app-shell">
-    <section id="recoveryBanner" class="panel recovery-banner" hidden aria-label="Khôi phục dự án">
-      <p>Có bản tự lưu. Chọn dự án để khôi phục; tệp .pcut gốc được giữ nguyên.</p>
-      <label>Bản phục hồi<select id="recoverySelect"></select></label>
-      <div class="toolbar-group">
-        <button id="restoreRecoveryButton" class="button primary">Khôi phục bản này</button>
-        <button id="deleteRecoveryButton" class="button subtle">Xóa bản phục hồi</button>
-        <button id="hideRecoveryButton" class="button subtle">Để sau</button>
-      </div>
-    </section>
     <section class="toolbar panel">
       <div class="toolbar-group">
         <label class="file-button button outline" for="imageFileInput">Thêm ảnh</label>
@@ -46,8 +38,7 @@
       <div class="toolbar-status">
         <span class="status-dot"></span>
         <span id="statusText">Sẵn sàng chỉnh sửa</span>
-        <span id="autosaveStatus" class="help-text" role="status">Tự lưu: sẵn sàng</span>
-        <span class="desktop-note">Xuất MP4: mở file này bằng Desktop</span>
+        <span class="desktop-note">MP4 nếu được hỗ trợ · WebM dự phòng</span>
       </div>
     </section>
 
@@ -97,11 +88,8 @@
           <button id="playButton" class="play-button" aria-label="Phát hoặc dừng">▶</button>
           <input id="timelineRange" class="timeline-range" type="range" min="0" max="30" step="0.01" value="0">
           <span id="timeLabel" class="time-label">00:00 / 00:30</span>
+          <label class="check-row loop-preview"><input id="loopPreviewInput" type="checkbox" checked> Lặp xem</label>
           <button id="timelineToggleButton" class="button subtle small">Ẩn dòng thời gian</button>
-        </div>
-        <div class="scene-strip-wrap">
-          <div class="scene-strip-heading"><strong>Cảnh</strong><span id="sceneTotalLabel" class="muted">30 giây toàn phim</span><span class="scene-strip-actions"><button id="addSceneButton" class="button subtle small">＋ Cảnh trống</button><button id="duplicateSceneButton" class="button subtle small">Nhân bản</button><button id="renameSceneButton" class="button subtle small">Đổi tên</button><button id="setSceneDurationButton" class="button subtle small">Độ dài</button><button id="deleteSceneButton" class="button danger small">Xóa</button></span></div>
-          <div id="sceneStrip" class="scene-strip" aria-label="Danh sách cảnh"></div>
         </div>
         <div id="timelinePanel" class="timeline-panel">
           <div class="timeline-ruler"><span>0s</span><span id="timelineEndLabel">30s</span></div>
@@ -127,25 +115,22 @@
 
         <div class="inspector-scroll">
           <section id="tab-motion" class="tab-page active" data-page="motion">
-            <label>Mẫu chuyển động<select id="motionRecipeSelect"></select></label>
-            <div class="form-grid two-columns">
-              <button id="applyMotionRecipeButton" class="button outline">Áp dụng mẫu</button>
-              <button id="saveMotionRecipeButton" class="button outline">Lưu thành mẫu mới…</button>
-              <button id="updateMotionRecipeButton" class="button subtle">Cập nhật mẫu riêng</button>
-              <button id="deleteMotionRecipeButton" class="button subtle">Xóa mẫu riêng</button>
-            </div>
-            <button id="defaultMotionRecipeButton" class="button outline full-width">Về mặc định của mẫu</button>
-            <p id="motionRecipeStatus" class="help-text">Mẫu riêng được lưu trong trình duyệt này.</p>
             <div class="form-grid">
               <label>Kiểu chuyển động<select id="motionSelect"></select></label>
               <label>Biên độ<input id="amplitudeInput" type="number" min="0" max="500" step="0.5"></label>
               <label>Chu kỳ (giây)<input id="periodInput" type="number" min="0.1" max="3600" step="0.5"></label>
-              <label>Tâm xoay<select id="anchorSelect"><option value="bottom">Gốc</option><option value="center">Giữa</option><option value="top">Đỉnh</option><option value="custom">Tùy chỉnh X/Y</option></select></label>
+              <label>Tâm xoay<select id="anchorSelect"><option value="bottom">Gốc</option><option value="center">Giữa</option><option value="top">Đỉnh</option></select></label>
             </div>
             <label class="check-row"><input id="loopInput" type="checkbox"> Lặp chuyển động</label>
-            <div id="motionParameters" class="form-grid"></div>
-            <button id="staggerLayersButton" class="button outline full-width" title="Áp dụng từ lớp đang chọn tới các lớp hiện phía trên">Áp dụng lần lượt cho các lớp</button>
-            <p id="butterflyHint" class="help-text">Bướm bay tạo nhịp co ngang cho ảnh giấy. Muốn cánh chuyển động riêng, dùng hai lớp cánh và kiểu Vỗ cánh.</p>
+            <div id="pathControls" class="form-grid two-columns path-controls hidden">
+              <label>Điểm đầu ΔX<input id="pathXInput" type="number" step="1"></label>
+              <label>Điểm đầu ΔY<input id="pathYInput" type="number" step="1"></label>
+              <label>Độ cong<input id="pathBendInput" type="number" step="1"></label>
+              <label>Điểm ra ΔX<input id="exitXInput" type="number" step="1"></label>
+              <label>Điểm ra ΔY<input id="exitYInput" type="number" step="1"></label>
+              <label>Thời gian dừng (s)<input id="holdTimeInput" type="number" min="0" max="3600" step="0.1"></label>
+              <label>Chiều sâu parallax<input id="depthInput" type="number" min="0" max="1" step="0.05"></label>
+            </div>
             <button id="resetMotionButton" class="button outline full-width">Đặt lại chuyển động</button>
             <p class="help-text">Phím mũi tên di chuyển lớp đang chọn. Giữ Shift để di chuyển nhanh hơn.</p>
           </section>
@@ -176,6 +161,14 @@
               <button id="useAudioUrlButton" class="button subtle full-width">Dùng URL</button>
               <label>Thời gian bắt đầu (s)<input id="audioStartInput" type="number" min="0" max="3600" step="0.1"></label>
               <p class="help-text">File âm thanh tải lên được nhúng vào .pcut để Desktop mở được độc lập.</p>
+            </div>
+            <div class="audio-card format-card">
+              <div class="audio-card-heading"><span>Định dạng xuất</span></div>
+              <label>Tên dự án<input id="projectTitleInput" type="text" maxlength="200"></label>
+              <label>Thời lượng (giây)<input id="durationInput" type="number" min="0.1" max="3600" step="0.1"></label>
+              <label>Độ phân giải<select id="outputWidthSelect"></select></label>
+              <label>Tốc độ khung hình<select id="fpsSelect"><option value="24">24 fps</option><option value="25">25 fps</option><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
+              <p class="help-text">Xuất MP4 nếu trình duyệt hỗ trợ, nếu không sẽ lưu WebM. Desktop vẫn hỗ trợ xuất MP4.</p>
             </div>
           </section>
 
@@ -208,6 +201,40 @@
                 <label>Thời lượng (s)<input id="appearanceDurationInput" type="number" min="0" max="3600" step="0.1"></label>
               </div>
             </div>
+            <div class="effect-section">
+              <h3>Bóng đổ</h3>
+              <div class="form-grid two-columns">
+                <label>Hướng (°)<input id="shadowAngleInput" type="number" min="-360" max="360" step="1"></label>
+                <label>Độ lệch<input id="shadowDistanceInput" type="number" min="0" max="200" step="1"></label>
+                <label>Độ mềm<input id="shadowBlurInput" type="number" min="0" max="80" step="1"></label>
+                <label>Độ đậm (%)<input id="shadowOpacityInput" type="number" min="0" max="100" step="1"></label>
+              </div>
+            </div>
+            <div class="effect-section">
+              <h3>Tia sáng</h3>
+              <div class="form-grid two-columns">
+                <label>Cường độ (%)<input id="raysInput" type="number" min="0" max="100" step="1"></label>
+                <label>Hướng (°)<input id="raysAngleInput" type="number" min="-360" max="360" step="1"></label>
+                <label>Độ mở (°)<input id="raysWidthInput" type="number" min="1" max="160" step="1"></label>
+              </div>
+            </div>
+            <div class="effect-section">
+              <h3>Bụi sáng và sương</h3>
+              <div class="form-grid two-columns">
+                <label>Số hạt<input id="particlesInput" type="number" min="0" max="200" step="1"></label>
+                <label>Kích thước<input id="particleSizeInput" type="number" min="0.5" max="30" step="0.5"></label>
+                <label>Tốc độ<input id="particleSpeedInput" type="number" min="0" max="200" step="1"></label>
+                <label>Sương mù (%)<input id="fogInput" type="number" min="0" max="100" step="1"></label>
+              </div>
+            </div>
+            <div class="effect-section">
+              <h3>Chuyển sắc</h3>
+              <div class="form-grid two-columns">
+                <label>Cường độ (%)<input id="colorShiftInput" type="number" min="0" max="100" step="1"></label>
+              </div>
+              <label>Màu đầu<input id="colorFromInput" type="color"></label>
+              <label>Màu cuối<input id="colorToInput" type="color"></label>
+            </div>
           </section>
         </div>
       </aside>
@@ -216,8 +243,6 @@
 
   <audio id="audioPlayer" preload="metadata"></audio>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="motion-library.js" defer></script>
-  <script src="recovery.js" defer></script>
-  <script src="app.js?v=20261210c" defer></script>
+  <script src="app.js?v=20261211c" defer></script>
 </body>
 </html>
