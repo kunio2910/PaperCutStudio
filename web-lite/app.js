@@ -389,7 +389,8 @@
     const value = clamp(state.time, 0, duration);
     $("timelineRange").max = duration;
     $("timelineRange").value = value;
-    $("timelineEndLabel").textContent = `${Math.round(duration)}s`;
+    const endLabel = $("timelineEndLabel");
+    if (endLabel) endLabel.textContent = `${Math.round(duration)}s`;
     $("timeLabel").textContent = `${formatTime(value)} / ${formatTime(duration)}`;
     document.querySelectorAll(".timeline-playhead").forEach((head) => { head.style.left = `${value / duration * 100}%`; head.parentElement?.setAttribute("aria-valuenow", String(value)); });
   }
@@ -1064,7 +1065,7 @@
   function showHelp(about = false) {
     $("helpDialogTitle").textContent = about ? "Về Paper Cut Studio Lite" : "Hướng dẫn nhanh";
     $("helpDialogBody").innerHTML = about
-      ? `<p><strong>Paper Cut Studio Lite · 2026.12.22a</strong></p><p>Bản web dùng bố cục và các tab của ứng dụng Desktop: lớp, thư viện, xem trước, dòng thời gian, chuyển động, thuộc tính, camera và hiệu ứng.</p><p>Dự án được lưu thành tệp <code>.pcut</code> tương thích với Paper Cut Studio.</p>`
+      ? `<p><strong>Paper Cut Studio Lite · 2026.12.22b</strong></p><p>Bản web dùng bố cục và các tab của ứng dụng Desktop: lớp, thư viện, xem trước, dòng thời gian, chuyển động, thuộc tính, camera và hiệu ứng.</p><p>Dự án được lưu thành tệp <code>.pcut</code> tương thích với Paper Cut Studio.</p>`
       : `<p><strong>Tệp dự án:</strong> <kbd>Ctrl+N</kbd> mở cảnh mẫu, <kbd>Ctrl+O</kbd> mở .pcut, <kbd>Ctrl+S</kbd> lưu .pcut, <kbd>Ctrl+Shift+S</kbd> tải thêm một bản .pcut, <kbd>Ctrl+I</kbd> thêm ảnh, <kbd>Ctrl+E</kbd> xuất video.</p><p><strong>Chỉnh sửa:</strong> <kbd>Ctrl+Z</kbd>/<kbd>Ctrl+Y</kbd> hoàn tác/làm lại, <kbd>Ctrl+D</kbd> nhân lớp, <kbd>Ctrl+L</kbd> khóa vị trí, <kbd>Delete</kbd> xóa lớp. Bấm đúp tên lớp để đổi tên; kéo lớp để đổi thứ tự.</p><p><strong>Xem trước:</strong> kéo lớp trực tiếp trên khung hình hoặc kéo playhead trong dòng thời gian để tua; <kbd>Space</kbd> phát hoặc dừng; giữ <kbd>Shift</kbd> khi dùng phím mũi tên để di chuyển nhanh.</p><p>Chọn lớp rồi dùng các tab <em>Chuyển động</em>, <em>Thuộc tính</em> và <em>Hiệu ứng</em>. Tab <em>Camera</em> có định dạng xuất và âm thanh.</p>`;
     const dialog = $("helpDialog");
     if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
