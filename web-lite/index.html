@@ -4,8 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Paper Cut Studio Lite - chỉnh sửa dự án giấy trên trình duyệt">
+  <meta name="app-version" content="2026.12.11e">
   <title>Paper Cut Studio Lite</title>
-  <link rel="stylesheet" href="styles.css?v=20261211c">
+  <link rel="stylesheet" href="styles.css?v=20261211e">
 </head>
 <body>
   <header class="topbar">
@@ -13,7 +14,7 @@
       <div class="brand-mark">✦</div>
       <div>
         <div class="brand-title">Paper Cut Studio <span>Lite</span></div>
-        <div class="brand-subtitle">Chỉnh sửa và xuất video ngay trên trình duyệt</div>
+        <div class="brand-subtitle">Chỉnh sửa và xuất video ngay trên trình duyệt <span class="build-badge" title="Phiên bản Web Lite">Web Lite · 2026.12.11e</span></div>
       </div>
     </div>
     <div class="top-actions">
@@ -44,20 +45,45 @@
 
     <section class="workspace">
       <aside class="left-panel panel">
-        <div class="panel-heading">
-          <div>
-            <h2>Lớp giấy</h2>
-            <p>Chọn lớp để chỉnh sửa</p>
+        <div class="left-tabs" role="tablist" aria-label="Nội dung dự án">
+          <button class="left-tab active" data-left-tab="layers" role="tab" aria-controls="leftLayersPage" aria-selected="true">Các lớp</button>
+          <button class="left-tab" data-left-tab="library" role="tab" aria-controls="leftLibraryPage" aria-selected="false">Thư viện</button>
+        </div>
+        <section id="leftLayersPage" class="left-page active" role="tabpanel">
+          <div class="panel-heading">
+            <div>
+              <h2>Lớp giấy</h2>
+              <p>Chọn lớp để chỉnh sửa</p>
+            </div>
+            <button id="addEmptyLayerButton" class="icon-button" title="Thêm lớp trống" aria-label="Thêm lớp trống">＋</button>
           </div>
-          <button id="addEmptyLayerButton" class="icon-button" title="Thêm lớp trống" aria-label="Thêm lớp trống">＋</button>
-        </div>
-        <div id="layersList" class="layers-list" aria-label="Danh sách lớp"></div>
-        <div class="left-footer">
-          <button id="moveLayerUpButton" class="button subtle small">Đưa lên</button>
-          <button id="moveLayerDownButton" class="button subtle small">Đưa xuống</button>
-          <button id="duplicateLayerButton" class="button subtle small">Nhân bản</button>
-          <button id="deleteLayerButton" class="button danger small">Xóa lớp</button>
-        </div>
+          <div id="layersList" class="layers-list" aria-label="Danh sách lớp"></div>
+          <div class="left-footer">
+            <button id="moveLayerUpButton" class="button subtle small">Đưa lên</button>
+            <button id="moveLayerDownButton" class="button subtle small">Đưa xuống</button>
+            <button id="duplicateLayerButton" class="button subtle small">Nhân bản</button>
+            <button id="deleteLayerButton" class="button danger small">Xóa lớp</button>
+          </div>
+        </section>
+        <section id="leftLibraryPage" class="left-page library-page" role="tabpanel" hidden>
+          <div class="library-heading">
+            <h2>Thư viện cảnh</h2>
+            <p>Mẫu dựng sẵn như trong Desktop</p>
+          </div>
+          <article class="library-feature">
+            <img src="../assets/original.png" alt="Ảnh mẫu ngôi nhà giấy" loading="lazy">
+            <div><strong>Ngôi nhà trong gió</strong><span>Cảnh nhiều lớp · có chuyển động</span></div>
+          </article>
+          <button id="libraryAnimatedButton" class="button outline full-width">Dùng cảnh ngang 16:9</button>
+          <button id="libraryPortraitButton" class="button outline full-width">Dùng cảnh dọc 9:16</button>
+          <button id="libraryOriginalButton" class="button subtle full-width">Dùng ảnh gốc tĩnh</button>
+          <button id="libraryBlankButton" class="button subtle full-width">Tạo cảnh trống</button>
+          <div class="library-note">
+            <strong>Mẹo bắt đầu</strong>
+            <p>Chọn một lớp để chỉnh chuyển động, thuộc tính hoặc hiệu ứng. Kéo lớp trong danh sách để đổi thứ tự; lưu dự án bằng tệp .pcut.</p>
+          </div>
+          <button id="libraryHelpButton" class="button subtle full-width">Phím tắt và hướng dẫn</button>
+        </section>
       </aside>
 
       <section class="center-panel panel">
@@ -243,6 +269,6 @@
 
   <audio id="audioPlayer" preload="metadata"></audio>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="app.js?v=20261211c" defer></script>
+  <script src="app.js?v=20261211e" defer></script>
 </body>
 </html>

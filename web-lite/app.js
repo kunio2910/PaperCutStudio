@@ -245,728 +245,999 @@
       context.restore();
     }
   }
-  function renderCanvas(target = canvas, time = state.time, showSelection = true) {
-    const preview = target === canvas;
-    const rect = preview ? canvas.getBoundingClientRect() : { width: target.width, height: target.height };
-    if (!rect.width || !rect.height) return;
-    const context = target.getContext("2d");
-    const dpr = preview ? Math.max(1, window.devicePixelRatio || 1) : 1;
-    if (preview) { target.width = Math.round(rect.width * dpr); target.height = Math.round(rect.height * dpr); }
-    context.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const width = rect.width; const height = rect.height; const size = canvasSize();
-    const scale = preview ? Math.min((width - 28) / size.width, (height - 28) / size.height) : Math.min(width / size.width, height / size.height);
-    const stageWidth = size.width * scale; const stageHeight = size.height * scale;
-    const stage = { x: (width - stageWidth) / 2, y: (height - stageHeight) / 2, width: stageWidth, height: stageHeight, scale };
-    if (preview) state.stage = stage;
-    context.clearRect(0, 0, width, height);
-    context.fillStyle = preview ? "#e9e5db" : "#10335e"; context.fillRect(0, 0, width, height);
-    context.save(); context.shadowColor = "rgba(30,40,34,.22)"; context.shadowBlur = preview ? 20 : 0; context.fillStyle = "#10335e";
-    context.fillRect(stage.x, stage.y, stage.width, stage.height); context.restore();
-    context.save(); context.beginPath(); context.rect(stage.x, stage.y, stage.width, stage.height); context.clip();
-    context.translate(stage.x, stage.y); context.scale(stage.scale, stage.scale);
-    const cameraProgress = clamp(time / Math.max(.1, state.project.duration), 0, 1);
-    const eased = cameraProgress * cameraProgress * (3 - 2 * cameraProgress);
-    const cameraZoom = Number(state.project.zoom || 0) / 100;
-    const cameraScale = state.project.camera === "in" ? 1 + cameraZoom * eased : state.project.camera === "out" ? 1 + cameraZoom * (1 - eased) : 1;
-    const pan = cameraZoom * eased;
-    const cameraX = (state.project.camera === "pan_right" ? 1 : state.project.camera === "pan_left" ? -1 : 0) * size.width * pan;
-    const cameraY = (state.project.camera === "pan_down" ? 1 : state.project.camera === "pan_up" ? -1 : 0) * size.height * pan;
-    context.translate(size.width / 2, size.height / 2); context.scale(cameraScale, cameraScale); context.translate(-size.width / 2, -size.height / 2); context.translate(cameraX, cameraY);
-    const background = context.createLinearGradient(0, 0, 0, size.height); background.addColorStop(0, "#112f59"); background.addColorStop(1, "#2b79a1"); context.fillStyle = background; context.fillRect(0, 0, size.width, size.height);
-    for (const layer of state.project.layers) {
-      if (!layer.visible || time < layer.start || time > layer.end) continue;
-      rememberImage(layer);
-      const visual = motionVisual(layer, time); const effects = effectValues(layer, time); const local = Math.max(0, time - layer.start);
-      context.save(); context.globalAlpha = clamp(visual.opacity, 0, 1); applyLayerTransform(context, layer, visual);
-      const revealDuration = Math.max(.001, Number(layer.appearance_duration || 0));
-      if (Number(layer.appearance_duration) > 0 && (layer.appearance === "wipe_down" || layer.appearance === "wipe_right" || layer.appearance === "radial")) {
-        const progress = clamp(local / revealDuration, 0, 1); context.beginPath();
-        if (layer.appearance === "wipe_down") context.rect(-layer.width / 2, -layer.height / 2, layer.width, layer.height * progress);
-        else if (layer.appearance === "wipe_right") context.rect(-layer.width / 2, -layer.height / 2, layer.width * progress, layer.height);
-        else context.ellipse(0, 0, layer.width / 2 * progress, layer.height / 2 * progress, 0, 0, Math.PI * 2);
-        context.clip();
-      }
-      drawEffects(context, layer, time);
-      if (layer.glow_enabled && effects.glow > 0) { context.shadowColor = hexToRgba(layer.glow_color, clamp(effects.glow, 0, 1)); context.shadowBlur = Number(layer.glow_radius || 18); }
-      if (layer.shadow) {
-        const shadowAngle = Number(layer.shadow_angle ?? 55) * Math.PI / 180; const distance = Number(layer.shadow_distance ?? 7);
-        context.shadowColor = `rgba(35,42,38,${clamp(Number(layer.shadow_opacity ?? .28), 0, 1)})`;
-        context.shadowBlur = Number(layer.shadow_blur ?? 0); context.shadowOffsetX = Math.cos(shadowAngle) * distance; context.shadowOffsetY = Math.sin(shadowAngle) * distance;
-      }
-      const shift = clamp(Number(layer.color_shift || 0), 0, 100) / 100;
-      const hue = hueOf(layer.color_from) + (hueOf(layer.color_to) - hueOf(layer.color_from)) * ((Math.sin(time / Math.max(.1, Number(layer.period || 4)) * Math.PI * 2) + 1) / 2);
-      context.filter = `brightness(${Math.max(0, 100 + effects.brightness)}%) hue-rotate(${hue * shift}deg)`;
-      const image = state.imageCache.get(layerImageSource(layer));
-      if (image && image.complete && image.naturalWidth) context.drawImage(image, -layer.width / 2, -layer.height / 2, layer.width, layer.height);
-      else drawPlaceholder(context, layer);
-      context.restore();
-      if (showSelection && preview && layer.id === state.selectedId) {
-        context.save(); applyLayerTransform(context, layer, visual); context.strokeStyle = "#f9f8ed"; context.setLineDash([12, 8]); context.lineWidth = 3 / stage.scale;
-        context.strokeRect(-layer.width / 2, -layer.height / 2, layer.width, layer.height); context.restore();
-      }
-    }
-    context.restore();
-    if (preview) $("emptyPreview").style.display = state.project.layers.length ? "none" : "grid";
-  }
-  function renderLayers() {
-    const list = $("layersList");
-    list.innerHTML = "";
-    [...state.project.layers].reverse().forEach((layer) => {
-      rememberImage(layer);
-      const card = document.createElement("div");
-      card.className = `layer-card${layer.id === state.selectedId ? " selected" : ""}`;
-      card.dataset.id = layer.id;
-      card.draggable = true;
-      const image = document.createElement("img");
-      image.className = "layer-thumb";
-      image.alt = "";
-      image.src = layerImageSource(layer) || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='40' height='40' fill='%238ca47c'/%3E%3Cpath d='M7 31l9-10 7 6 5-5 6 9z' fill='%23f8f3e7'/%3E%3C/svg%3E";
-      const text = document.createElement("div");
-      text.innerHTML = `<div class="layer-name"></div><span class="layer-meta"></span>`;
-      text.querySelector(".layer-name").textContent = layer.name;
-      text.querySelector(".layer-meta").textContent = `${layer.motion} Â· ${Math.round(layer.opacity * 100)}%`;
-      const lock = document.createElement("button");
-      lock.className = `lock-button${layer.position_locked ? " locked" : ""}`;
-      lock.textContent = layer.position_locked ? "ğŸ”’" : "âŒ‘";
-      lock.title = layer.position_locked ? "Má»Ÿ khÃ³a vá»‹ trÃ­" : "KhÃ³a vá»‹ trÃ­";
-      lock.setAttribute("aria-label", lock.title);
-      lock.addEventListener("click", (event) => {
-        event.stopPropagation();
-        checkpoint();
-        layer.position_locked = !layer.position_locked;
-        changed(layer.position_locked ? "ÄÃ£ khÃ³a vá»‹ trÃ­ lá»›p" : "ÄÃ£ má»Ÿ khÃ³a vá»‹ trÃ­ lá»›p");
-      });
-      const visibility = document.createElement("button");
-      visibility.className = `lock-button${layer.visible ? "" : " locked"}`;
-      visibility.textContent = layer.visible ? "â—‰" : "â—";
-      visibility.title = layer.visible ? "áº¨n lá»›p" : "Hiá»‡n lá»›p";
-      visibility.setAttribute("aria-label", visibility.title);
-      visibility.addEventListener("click", (event) => { event.stopPropagation(); checkpoint(); layer.visible = !layer.visible; changed(layer.visible ? "ÄÃ£ hiá»‡n lá»›p" : "ÄÃ£ áº©n lá»›p"); });
-      card.addEventListener("dragstart", (event) => { state.layerDragId = layer.id; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", layer.id); });
-      card.addEventListener("dragover", (event) => { if (state.layerDragId && state.layerDragId !== layer.id) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; } });
-      card.addEventListener("drop", (event) => { event.preventDefault(); reorderLayer(state.layerDragId || event.dataTransfer.getData("text/plain"), layer.id); state.layerDragId = ""; });
-      card.addEventListener("dragend", () => { state.layerDragId = ""; });
-      card.append(image, text, visibility, lock);
-      card.addEventListener("click", () => { selectLayer(layer.id); canvas.focus(); });
-      list.appendChild(card);
-    });
-  }
-  function renderTimeline() {
-    const duration = Math.max(.1, state.project.duration);
-    $("timelineRange").max = duration;
-    $("timelineRange").value = clamp(state.time, 0, duration);
-    $("timelineEndLabel").textContent = `${Math.round(duration)}s`;
-    $("timeLabel").textContent = `${formatTime(state.time)} / ${formatTime(duration)}`;
-    const tracks = $("timelineTracks");
-    tracks.innerHTML = "";
-    [...state.project.layers].reverse().forEach((layer) => {
-      const track = document.createElement("div");
-      track.className = "timeline-track";
-      const clip = document.createElement("div");
-      clip.style.cssText = `position:absolute;left:${layer.start / duration * 100}%;width:${Math.max(1, (layer.end - layer.start) / duration * 100)}%;height:100%;background:${layer.id === state.selectedId ? "#9caf7d" : "#c8d4ae"};border-radius:5px`;
-      const label = document.createElement("span");
-      label.textContent = layer.name;
-      clip.appendChild(label);
-      track.appendChild(clip);
-      track.addEventListener("click", () => selectLayer(layer.id));
-      tracks.appendChild(track);
-    });
-  }
-  function setControl(id, value) { const element = $(id); if (element) element.value = value; }
-  function toggleControls(disabled) {
-    ["motionSelect", "amplitudeInput", "periodInput", "anchorSelect", "loopInput", "resetMotionButton",
-      "xInput", "yInput", "widthInput", "heightInput", "rotationInput", "opacityInput", "startInput", "endInput", "lockInput", "shadowInput",
-      "pathXInput", "pathYInput", "pathBendInput", "exitXInput", "exitYInput", "holdTimeInput", "depthInput",
-      "presetSelect", "applyPresetButton", "resetEffectsButton", "brightnessInput", "flickerSelect", "flickerIntensityInput", "flickerSpeedInput",
-      "glowEnabledInput", "glowRadiusInput", "glowStrengthInput", "glowColorInput", "appearanceSelect", "appearanceDurationInput",
-      "shadowAngleInput", "shadowDistanceInput", "shadowBlurInput", "shadowOpacityInput", "raysInput", "raysAngleInput", "raysWidthInput",
-      "particlesInput", "particleSizeInput", "particleSpeedInput", "fogInput", "colorShiftInput", "colorFromInput", "colorToInput"].forEach((id) => { if ($(id)) $(id).disabled = disabled; });
-  }
-  function renderInspector() {
-    const layer = selectedLayer();
-    $("inspectorTitle").textContent = layer ? layer.name : "ChÆ°a chá»n lá»›p";
-    $("selectionHint").textContent = layer ? `${layer.motion} Â· ${layer.position_locked ? "Ä‘ang khÃ³a" : "cÃ³ thá»ƒ kÃ©o tháº£"}` : "Chá»n má»™t lá»›p hoáº·c thÃªm áº£nh Ä‘á»ƒ báº¯t Ä‘áº§u";
-    toggleControls(!layer);
-    if (!layer) $("pathControls").classList.add("hidden");
-    if (!layer) return;
-    setControl("motionSelect", layer.motion); setControl("amplitudeInput", layer.amplitude); setControl("periodInput", layer.period); setControl("anchorSelect", layer.anchor);
-    setControl("pathXInput", layer.path_x); setControl("pathYInput", layer.path_y); setControl("pathBendInput", layer.path_bend); setControl("exitXInput", layer.exit_x); setControl("exitYInput", layer.exit_y); setControl("holdTimeInput", layer.hold_time); setControl("depthInput", layer.depth);
-    $("pathControls").classList.toggle("hidden", !["curve", "enter_exit", "parallax"].includes(layer.motion));
-    $("loopInput").checked = !!layer.loop;
-    ["x", "y", "width", "height", "rotation", "start", "end"].forEach((key) => setControl(`${key}Input`, layer[key]));
-    setControl("opacityInput", Math.round(layer.opacity * 100)); $("lockInput").checked = !!layer.position_locked; $("shadowInput").checked = !!layer.shadow;
-    setControl("presetSelect", layer.effect_preset || "custom"); setControl("brightnessInput", layer.brightness); setControl("flickerSelect", layer.flicker);
-    setControl("flickerIntensityInput", layer.flicker_intensity); setControl("flickerSpeedInput", layer.flicker_speed); $("glowEnabledInput").checked = !!layer.glow_enabled;
-    setControl("glowRadiusInput", layer.glow_radius); setControl("glowStrengthInput", Math.round(layer.glow_strength * 100)); setControl("glowColorInput", layer.glow_color);
-    setControl("appearanceSelect", layer.appearance); setControl("appearanceDurationInput", layer.appearance_duration);
-    setControl("shadowAngleInput", layer.shadow_angle); setControl("shadowDistanceInput", layer.shadow_distance); setControl("shadowBlurInput", layer.shadow_blur); setControl("shadowOpacityInput", Math.round(layer.shadow_opacity * 100));
-    setControl("raysInput", layer.rays); setControl("raysAngleInput", layer.rays_angle); setControl("raysWidthInput", layer.rays_width);
-    setControl("particlesInput", layer.particles); setControl("particleSizeInput", layer.particle_size); setControl("particleSpeedInput", layer.particle_speed); setControl("fogInput", layer.fog);
-    setControl("colorShiftInput", layer.color_shift); setControl("colorFromInput", layer.color_from); setControl("colorToInput", layer.color_to);
-    $("xInput").disabled = layer.position_locked; $("yInput").disabled = layer.position_locked;
-  }
-  function renderAll() {
-    renderLayers(); renderInspector(); renderTimeline(); renderCanvas();
-    $("aspectRatioSelect").value = state.project.aspect_ratio;
-    $("resolutionLabel").textContent = `${state.project.output_width} Ã— ${outputHeight()}`;
-    $("cameraSelect").value = state.project.camera; $("zoomInput").value = state.project.zoom;
-    $("audioStartInput").value = state.project.audio_start;
-    $("clearAudioButton").disabled = !state.project.audio_source;
-    $("audioDurationLabel").textContent = state.project.audio_source ? `Audio ${Number(state.project.audio_duration || 0).toFixed(2)}s Â· video ${Number(state.project.duration || 0).toFixed(2)}s` : "ChÆ°a chá»n";
-    $("projectTitleInput").value = state.project.title || "";
-    $("durationInput").value = state.project.duration; $("durationInput").disabled = !!state.project.audio_source;
-    $("outputWidthSelect").innerHTML = "";
-    const widths = state.project.aspect_ratio === "9:16" ? [1080, 720, 360] : [1920, 1280, 640];
-    widths.forEach((width) => { const option = document.createElement("option"); option.value = width; option.textContent = `${width} Ã— ${Math.round(width * (state.project.aspect_ratio === "9:16" ? 16 : 9) / (state.project.aspect_ratio === "9:16" ? 9 : 16))}`; $("outputWidthSelect").appendChild(option); });
-    $("outputWidthSelect").value = state.project.output_width; $("fpsSelect").value = state.project.fps;
-    $("loopPreviewInput").checked = state.loopPreview;
-    $("exportVideoButton").textContent = state.exporting ? "Há»§y xuáº¥t" : "Xuáº¥t video";
-    $("exportVideoButton").disabled = false;
-    $("timelinePanel").classList.toggle("hidden", !state.timelineVisible);
-    $("timelineToggleButton").textContent = state.timelineVisible ? "áº¨n dÃ²ng thá»i gian" : "Hiá»‡n dÃ²ng thá»i gian";
-    $("undoButton").disabled = !state.undo.length; $("redoButton").disabled = !state.redo.length;
-    setStatus(state.dirty ? "ÄÃ£ thay Ä‘á»•i Â· hÃ£y lÆ°u .pcut" : "Sáºµn sÃ ng chá»‰nh sá»­a");
-  }
-  function selectLayer(id) { state.selectedId = id || ""; renderAll(); }
-  function updateLayer(key, value, message = "ÄÃ£ cáº­p nháº­t lá»›p") {
-    const layer = selectedLayer();
-    if (!layer || (layer.position_locked && (key === "x" || key === "y"))) return;
-    if (key === "start") value = Math.min(clamp(value, 0, 3600), layer.end);
-    if (key === "end") value = Math.max(clamp(value, 0, 3600), layer.start);
-    if (layer[key] === value) return;
-    checkpoint(); layer[key] = value;
-    if (key !== "effect_preset" && ["brightness", "flicker", "flicker_intensity", "flicker_speed", "glow_enabled", "glow_color", "glow_radius", "glow_strength", "appearance", "appearance_duration", "shadow", "shadow_angle", "shadow_distance", "shadow_blur", "shadow_opacity", "rays", "rays_angle", "rays_width", "particles", "particle_size", "particle_speed", "fog", "color_shift", "color_from", "color_to", "motion", "amplitude", "period", "phase", "loop", "anchor", "path_x", "path_y", "path_bend", "exit_x", "exit_y", "hold_time", "depth"].includes(key)) layer.effect_preset = "custom";
-    changed(message);
-  }
-  function changeMotion(value) {
-    const layer = selectedLayer(); if (!layer || layer.motion === value) return;
-    checkpoint(); layer.motion = value;
-    if (value === "sway") layer.amplitude = 2;
-    if (value === "drift" || value === "float") layer.amplitude = 25;
-    layer.effect_preset = "custom"; changed("ÄÃ£ Ä‘á»•i chuyá»ƒn Ä‘á»™ng");
-  }
-  function bindLayerField(id, key, convert = (value) => value, event = "change") {
-    $(id).addEventListener(event, () => {
-      const value = convert($(id).type === "checkbox" ? $(id).checked : $(id).value);
-      updateLayer(key, value);
-    });
-  }
-  function resetMotion() {
-    const layer = selectedLayer(); if (!layer) return;
-    checkpoint(); Object.assign(layer, clone(motionDefaults)); layer.effect_preset = "custom"; changed("ÄÃ£ Ä‘áº·t láº¡i chuyá»ƒn Ä‘á»™ng vá» máº·c Ä‘á»‹nh");
-  }
-  const presetValues = {
-    angel: { brightness: 10, flicker: "breath", flicker_intensity: 22, flicker_speed: .45, glow_enabled: true, glow_color: "#ffd76a", glow_radius: 34, glow_strength: .7, appearance: "soft", appearance_duration: 1.8 },
-    descent: { motion: "curve", amplitude: 2, period: 4, loop: false, path_x: -80, path_y: -240, path_bend: 70, glow_enabled: true, glow_color: "#ffd76a", glow_radius: 34, glow_strength: .65, appearance: "soft", appearance_duration: 2, particles: 35, rays: 30 },
-    candle: { brightness: 2, flicker: "soft", flicker_intensity: 12, flicker_speed: 1.8, glow_enabled: true, glow_color: "#ffb347", glow_radius: 20, glow_strength: .45, appearance: "none", appearance_duration: 0 },
-    moon: { brightness: -12, flicker: "soft", flicker_intensity: 7, flicker_speed: .35, glow_enabled: true, glow_color: "#9cc7ff", glow_radius: 22, glow_strength: .28, appearance: "none", appearance_duration: 0 },
-    sweep: { brightness: 3, flicker: "sweep", flicker_intensity: 65, flicker_speed: .35, glow_enabled: true, glow_color: "#ffe4a3", glow_radius: 12, glow_strength: .28, appearance: "none", appearance_duration: 0 },
-    soft: { appearance: "soft", appearance_duration: 2 },
-  };
-  function applyPreset() {
-    const layer = selectedLayer(); if (!layer) return;
-    const preset = $("presetSelect").value;
-    checkpoint();
-    Object.assign(layer, clone(presetValues[preset] || effectDefaults));
-    layer.effect_preset = preset;
-    if (preset === "descent") {
-      let cloudIndex = 0;
-      state.project.layers.forEach((cloud) => {
-        if (cloud.id === layer.id || !/(cloud|mÃ¢y)/i.test(cloud.name)) return;
-        cloud.motion = "drift"; cloud.amplitude = 70; cloud.period = 18; cloud.phase = cloudIndex % 2 ? Math.PI : 0; cloud.depth = .05; cloudIndex += 1;
-      });
-      state.project.camera = "pan_down"; state.project.zoom = 4;
-    }
-    changed(`ÄÃ£ Ã¡p dá»¥ng preset ${preset}`);
-  }
-  function resetEffects() {
-    const layer = selectedLayer(); if (!layer) return;
-    checkpoint(); Object.assign(layer, clone(effectDefaults)); layer.effect_preset = "custom"; changed("ÄÃ£ Ä‘áº·t láº¡i hiá»‡u á»©ng");
-  }
-  function nudge(dx, dy) {
-    const layer = selectedLayer(); if (!layer || layer.position_locked) return;
-    checkpoint(); layer.x = clamp(layer.x + dx, -3200, 4800); layer.y = clamp(layer.y + dy, -3200, 4800); changed("ÄÃ£ di chuyá»ƒn lá»›p");
-  }
-  function moveLayer(direction) {
-    const layer = selectedLayer(); if (!layer) return;
-    const index = state.project.layers.indexOf(layer); const next = index + direction;
-    if (next < 0 || next >= state.project.layers.length) return;
-    checkpoint(); [state.project.layers[index], state.project.layers[next]] = [state.project.layers[next], state.project.layers[index]]; changed("ÄÃ£ sáº¯p xáº¿p lá»›p");
-  }
-  function reorderLayer(sourceId, targetId) {
-    if (!sourceId || !targetId || sourceId === targetId) return;
-    const visibleOrder = [...state.project.layers].reverse();
-    const from = visibleOrder.findIndex((layer) => layer.id === sourceId); const to = visibleOrder.findIndex((layer) => layer.id === targetId);
-    if (from < 0 || to < 0) return;
-    checkpoint(); const [moved] = visibleOrder.splice(from, 1); visibleOrder.splice(to, 0, moved);
-    state.project.layers = visibleOrder.reverse(); state.selectedId = sourceId; changed("ÄÃ£ sáº¯p xáº¿p lá»›p");
-  }
-  function duplicateLayer() {
-    const layer = selectedLayer(); if (!layer) return;
-    checkpoint(); const copyLayer = clone(layer); copyLayer.id = crypto.randomUUID ? crypto.randomUUID().replaceAll("-", "") : `${Date.now()}${Math.random()}`; copyLayer.name += " Â· báº£n sao"; copyLayer.x += 25; copyLayer.y += 25;
-    const index = state.project.layers.indexOf(layer); state.project.layers.splice(index + 1, 0, copyLayer); state.selectedId = copyLayer.id; changed("ÄÃ£ nhÃ¢n báº£n lá»›p");
-  }
-  function deleteLayer() {
-    const layer = selectedLayer(); if (!layer) return;
-    checkpoint(); state.project.layers = state.project.layers.filter((item) => item.id !== layer.id); state.selectedId = state.project.layers.at(-1)?.id || ""; changed("ÄÃ£ xÃ³a lá»›p");
-  }
-  function base64FromDataUrl(dataUrl) { return dataUrl.includes(",") ? dataUrl.slice(dataUrl.indexOf(",") + 1) : dataUrl; }
-  function addImageFile(file) {
-    if (state.project.layers.length >= 150) { showToast("Dá»± Ã¡n cÃ³ tá»‘i Ä‘a 150 lá»›p."); return; }
-    if (!["image/png", "image/jpeg", "image/webp", "image/bmp"].includes(file.type)) { showToast(`Äá»‹nh dáº¡ng áº£nh khÃ´ng há»— trá»£: ${file.name}`); return; }
-    if (file.size > 70_000_000) { showToast(`áº¢nh â€œ${file.name}â€ vÆ°á»£t quÃ¡ giá»›i háº¡n 70 MB.`); return; }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const image = new Image();
-      image.onload = () => {
-        if (image.naturalWidth * image.naturalHeight > 24_000_000) { showToast(`áº¢nh â€œ${file.name}â€ vÆ°á»£t quÃ¡ giá»›i háº¡n 24 megapixel.`); return; }
-        const size = canvasSize(); const scale = Math.min(1, 600 / image.naturalWidth, 600 / image.naturalHeight);
-        checkpoint(); const layer = baseLayer(file.name.replace(/\.[^/.]+$/, "").slice(0, 200));
-        layer.image = base64FromDataUrl(reader.result); layer.x = size.width / 2; layer.y = size.height / 2; layer.width = image.naturalWidth * scale; layer.height = image.naturalHeight * scale; layer.end = state.project.duration; layer.shadow = true;
-        state.project.layers.push(layer); state.selectedId = layer.id; changed(`ÄÃ£ thÃªm ${file.name}`);
-      };
-      image.onerror = () => showToast(`KhÃ´ng Ä‘á»c Ä‘Æ°á»£c áº£nh â€œ${file.name}â€.`);
-      image.src = reader.result;
-    };
-    reader.onerror = () => showToast(`KhÃ´ng Ä‘á»c Ä‘Æ°á»£c tá»‡p â€œ${file.name}â€.`);
-    reader.readAsDataURL(file);
-  }
-  function addEmptyLayer() { checkpoint(); const layer = baseLayer("Lá»›p trá»‘ng"); layer.end = state.project.duration; state.project.layers.push(layer); state.selectedId = layer.id; changed("ÄÃ£ thÃªm lá»›p trá»‘ng"); }
-  async function fetchImageData(path) {
-    const response = await fetch(new URL(path, document.baseURI), { cache: "no-store" });
-    if (!response.ok) throw new Error(`KhÃ´ng táº£i Ä‘Æ°á»£c asset ${path}`);
-    const blob = await response.blob();
-    return await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(base64FromDataUrl(reader.result));
-      reader.onerror = () => reject(new Error(`KhÃ´ng Ä‘á»c Ä‘Æ°á»£c asset ${path}`));
-      reader.readAsDataURL(blob);
-    });
-  }
-  async function cropAsset(imageData, rect, mask = "") {
-    const image = await new Promise((resolve, reject) => {
-      const element = new Image(); element.onload = () => resolve(element); element.onerror = () => reject(new Error("KhÃ´ng Ä‘á»c Ä‘Æ°á»£c asset cáº£nh máº«u."));
-      element.src = `data:image/png;base64,${imageData}`;
-    });
-    const source = document.createElement("canvas"); source.width = image.naturalWidth; source.height = image.naturalHeight;
-    const sourceContext = source.getContext("2d");
-    if (mask === "tree" || mask === "flower-left") {
-      sourceContext.save(); sourceContext.beginPath();
-      if (mask === "tree") {
-        sourceContext.rect(0, .215 * source.height, .34 * source.width, .395 * source.height);
-        sourceContext.rect(.115 * source.width, .60 * source.height, .10 * source.width, .13 * source.height);
-      } else {
-        sourceContext.rect(0, .625 * source.height, .112 * source.width, .375 * source.height);
-        sourceContext.rect(.112 * source.width, .765 * source.height, .218 * source.width, .235 * source.height);
-      }
-      sourceContext.clip();
-    }
-    sourceContext.drawImage(image, 0, 0);
-    sourceContext.restore();
-    const sx = Math.round(rect.x * image.naturalWidth); const sy = Math.round(rect.y * image.naturalHeight);
-    const sw = Math.round(rect.width * image.naturalWidth); const sh = Math.round(rect.height * image.naturalHeight);
-    const crop = document.createElement("canvas"); crop.width = Math.max(1, sw); crop.height = Math.max(1, sh);
-    crop.getContext("2d").drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
-    return base64FromDataUrl(crop.toDataURL("image/png"));
-  }
-  async function createDesktopSampleProject(aspect = "16:9") {
-    const project = newProject(aspect); project.title = "NgÃ´i nhÃ  trong giÃ³"; project.sample_scene = "house";
-    const width = aspect === "9:16" ? 900 : 1600; const height = aspect === "9:16" ? 1600 : 900;
-    const background = await fetchImageData(aspect === "9:16" ? "../assets/background-portrait.png" : "../assets/background.png");
-    const atlas = await fetchImageData("../assets/cutouts.png");
-    const regions = [
-      ["MÃ¢y trÃ¡i", { x: 0, y: 0, width: .28, height: .235 }, "drift", 22, 38, "center", .05, ""],
-      ["MÃ¢y giá»¯a", { x: .42, y: 0, width: .23, height: .235 }, "drift", 15, 45, "center", .05, ""],
-      ["MÃ¢y pháº£i", { x: .70, y: 0, width: .30, height: .235 }, "drift", 20, 50, "center", .05, ""],
-      ["CÃ¢y", { x: .015, y: .215, width: .32, height: .51 }, "sway", .8, 6, "bottom", .4, "tree"],
-      ["Hoa tiá»n cáº£nh trÃ¡i", { x: 0, y: .625, width: .33, height: .375 }, "sway", 2, 4, "bottom", 1, "flower-left"],
-      ["Hoa tiá»n cáº£nh pháº£i", { x: .74, y: .59, width: .26, height: .41 }, "sway", 2, 4.8, "bottom", 1, "",],
-    ];
-    const layers = [{ ...baseLayer("Bá»‘i cáº£nh Â· ngÃ´i nhÃ  vÃ  Ä‘á»“i"), image: background, x: width / 2, y: height / 2, width, height, depth: 0, template_slot: "background", fit: "cover", end: project.duration }];
-    for (let index = 0; index < regions.length; index += 1) {
-      const [name, rect, motion, amplitude, period, anchor, depth, mask] = regions[index];
-      const image = await cropAsset(atlas, rect, mask);
-      layers.push({ ...baseLayer(name), image, x: (rect.x + rect.width / 2) * 1600, y: (rect.y + rect.height / 2) * 900, width: rect.width * 1600, height: rect.height * 900, motion, amplitude, period, anchor, depth, phase: index * .27, template_slot: `piece-${index}`, end: project.duration });
-    }
-    if (aspect === "9:16") {
-      const placements = [[170, 150, .70], [620, 325, .65], [715, 110, .60], [135, 1085, .70], [160, 1450, .70], [755, 1440, .76]];
-      layers[0].x = 450; layers[0].y = 800; layers[0].width = 900; layers[0].height = 1600;
-      placements.forEach(([x, y, scale], index) => { const layer = layers[index + 1]; layer.x = x; layer.y = y; layer.width *= scale; layer.height *= scale; });
-    }
-    project.layers = layers; return project;
-  }
-  function svgPngData(width, height, body) {
-    const markup = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${body}</svg>`;
-    return new Promise((resolve, reject) => {
-      const image = new Image();
-      image.onload = () => {
-        try { const surface = document.createElement("canvas"); surface.width = width; surface.height = height; surface.getContext("2d").drawImage(image, 0, 0, width, height); resolve(base64FromDataUrl(surface.toDataURL("image/png"))); }
-        catch (error) { reject(error); }
-      };
-      image.onerror = () => reject(new Error("KhÃ´ng thá»ƒ táº¡o áº£nh cho cáº£nh máº«u."));
-      image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
-    });
-  }
-  async function createSampleProject(aspect = "16:9") {
-    try { return await createDesktopSampleProject(aspect); } catch (_) { /* Local file mode may block fetch; keep the self-contained fallback. */ }
-    const size = aspect === "9:16" ? { width: 900, height: 1600 } : { width: 1600, height: 900 };
-    const horizon = aspect === "9:16" ? 1010 : 600;
-    const background = await svgPngData(size.width, size.height, `<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#a9d4df"/><stop offset="1" stop-color="#f5dfae"/></linearGradient><linearGradient id="hill" x2="0" y2="1"><stop stop-color="#91ad73"/><stop offset="1" stop-color="#536f49"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#sky)"/><circle cx="${size.width * .78}" cy="${size.height * .18}" r="${size.width * .07}" fill="#fff1be" opacity=".82"/><path d="M0 ${horizon} Q${size.width * .23} ${horizon - 160} ${size.width * .5} ${horizon} T${size.width} ${horizon - 20} V${size.height} H0Z" fill="url(#hill)"/><path d="M0 ${horizon + 120} Q${size.width * .42} ${horizon - 10} ${size.width} ${horizon + 110} V${size.height} H0Z" fill="#b7bd83"/><g transform="translate(${size.width * .5} ${horizon + (size.height - horizon) * .28}) scale(${size.width / 1600})"><path d="M-220 20 L0-145 220 20Z" fill="#a94e37"/><path d="M-180 15H180V195H-180Z" fill="#f1d7a4" stroke="#fff1d2" stroke-width="8"/><path d="M-45 70H45V195H-45Z" fill="#8a5c42"/><rect x="-150" y="50" width="56" height="56" rx="8" fill="#92c8d0"/><rect x="94" y="50" width="56" height="56" rx="8" fill="#92c8d0"/><path d="M-158 78h72M-122 42v72M86 78h72M122 42v72" stroke="#f6ebd0" stroke-width="8"/></g>`);
-    const cloud = await svgPngData(700, 260, `<g fill="#fffdf2" opacity=".9"><ellipse cx="190" cy="155" rx="145" ry="72"/><circle cx="130" cy="110" r="75"/><circle cx="230" cy="90" r="96"/><circle cx="325" cy="135" r="72"/><ellipse cx="430" cy="160" rx="125" ry="58"/></g>`);
-    const tree = await svgPngData(560, 900, `<path d="M284 820Q255 610 292 420Q308 280 276 110" fill="none" stroke="#76573c" stroke-width="58" stroke-linecap="round"/><path d="M287 475Q185 360 100 350M293 360Q385 250 465 230M284 565Q395 465 476 460" fill="none" stroke="#76573c" stroke-width="29" stroke-linecap="round"/><g fill="#58764e"><circle cx="145" cy="295" r="112"/><circle cx="278" cy="205" r="150"/><circle cx="410" cy="275" r="116"/><circle cx="92" cy="405" r="86"/><circle cx="455" cy="435" r="88"/></g><g fill="#77975e" opacity=".75"><circle cx="225" cy="170" r="78"/><circle cx="354" cy="225" r="70"/><circle cx="118" cy="320" r="55"/></g>`);
-    const flowers = await svgPngData(850, 420, `<g stroke="#456b48" stroke-width="14" fill="none"><path d="M115 420Q95 300 125 170M260 420Q300 300 285 145M420 420Q410 290 450 190M600 420Q570 300 610 130M760 420Q720 300 740 175"/><path d="M116 310q-75-50-80-15q25 60 80 38M284 280q70-58 90-24q-24 65-90 53M448 320q-72-55-94-20q27 62 94 45M610 290q85-52 96-10q-46 57-96 39M740 310q-70-48-88-8q39 54 88 37"/></g><g fill="#f2bd53"><circle cx="125" cy="158" r="31"/><circle cx="285" cy="133" r="29"/><circle cx="450" cy="178" r="32"/><circle cx="610" cy="118" r="30"/><circle cx="740" cy="163" r="31"/></g><g fill="#f8eee1"><circle cx="105" cy="157" r="12"/><circle cx="145" cy="158" r="12"/><circle cx="125" cy="138" r="12"/><circle cx="125" cy="178" r="12"/><circle cx="267" cy="133" r="12"/><circle cx="303" cy="133" r="12"/><circle cx="285" cy="115" r="12"/><circle cx="285" cy="151" r="12"/></g>`);
-    const project = newProject(aspect); project.title = "NgÃ´i nhÃ  trong giÃ³"; project.sample_scene = "house";
-    const add = (name, image, x, y, width, height, extra = {}) => ({ ...baseLayer(name), image, x, y, width, height, end: project.duration, ...extra });
-    project.layers = [
-      add("Bá»‘i cáº£nh Â· ngÃ´i nhÃ  vÃ  Ä‘á»“i", background, size.width / 2, size.height / 2, size.width, size.height, { fit: "cover", depth: 0 }),
-      add("MÃ¢y trÃ¡i", cloud, size.width * .16, size.height * (aspect === "9:16" ? .19 : .16), size.width * .3, size.width * .3 * 260 / 700, { motion: "drift", amplitude: 22, period: 7, depth: .05 }),
-      add("MÃ¢y giá»¯a", cloud, size.width * .52, size.height * (aspect === "9:16" ? .25 : .22), size.width * .24, size.width * .24 * 260 / 700, { motion: "drift", amplitude: 15, period: 9, depth: .05 }),
-      add("MÃ¢y pháº£i", cloud, size.width * .84, size.height * (aspect === "9:16" ? .16 : .15), size.width * .28, size.width * .28 * 260 / 700, { motion: "drift", amplitude: 20, period: 8, phase: 2, depth: .05 }),
-      add("CÃ¢y", tree, size.width * .12, size.height * .76, size.width * .22, size.height * .5, { motion: "sway", amplitude: .8, period: 6, anchor: "bottom", depth: .4 }),
-      add("Hoa tiá»n cáº£nh trÃ¡i", flowers, size.width * .25, size.height * .94, size.width * .34, size.width * .34 * 420 / 850, { motion: "sway", amplitude: 2, period: 4, anchor: "bottom", depth: 1 }),
-      add("Hoa tiá»n cáº£nh pháº£i", flowers, size.width * .82, size.height * .95, size.width * .32, size.width * .32 * 420 / 850, { motion: "sway", amplitude: 2, period: 4.8, phase: 2, anchor: "bottom", depth: 1 }),
-    ];
-    if (aspect === "9:16") {
-      project.layers[1].x = size.width * .32; project.layers[1].y = size.height * .16;
-      project.layers[2].x = size.width * .72; project.layers[2].y = size.height * .22;
-      project.layers[3].x = size.width * .55; project.layers[3].y = size.height * .12;
-      project.layers[4].x = size.width * .15; project.layers[4].y = size.height * .78;
-      project.layers[5].x = size.width * .21; project.layers[5].y = size.height * .95;
-      project.layers[6].x = size.width * .8; project.layers[6].y = size.height * .96;
-    }
-    return project;
-  }
-  async function openSampleScene() {
-    if (state.dirty && !window.confirm("Dá»± Ã¡n chÆ°a lÆ°u. Má»Ÿ cáº£nh máº«u?")) return;
-    try {
-      state.playing = false; const project = await createSampleProject($("aspectRatioSelect").value);
-      state.project = project; state.selectedId = project.layers.at(-1)?.id || ""; state.time = 0; state.undo = []; state.redo = []; state.dirty = false;
-      detachAudio(); renderAll(); setStatus("ÄÃ£ má»Ÿ cáº£nh máº«u Â· NgÃ´i nhÃ  trong giÃ³", true);
-    } catch (error) { showToast(error.message || "KhÃ´ng táº¡o Ä‘Æ°á»£c cáº£nh máº«u"); }
-  }
-  function updateLayerDuration(previousDuration) {
-    for (const layer of state.project.layers) {
-      if (Math.abs(Number(layer.end) - previousDuration) < .001) layer.end = state.project.duration;
-      layer.start = Math.min(layer.start, state.project.duration); layer.end = Math.max(layer.start, Math.min(layer.end, state.project.duration));
-    }
-  }
-  function setAudioDuration(duration) {
-    if (!Number.isFinite(duration) || duration <= 0) return;
-    if (state.project.audio_start + duration > 3600) {
-      const previous = state.project.duration; state.project.audio_source = ""; state.project.audio_data = ""; state.project.audio_mime = ""; state.project.audio_duration = 0; state.project.audio_start = 0; state.project.duration = 30; updateLayerDuration(previous); detachAudio(); state.dirty = true; renderAll(); showToast("Ã‚m thanh cá»™ng thá»i gian chá» vÆ°á»£t quÃ¡ 3600 giÃ¢y."); return;
-    }
-    const previous = state.project.duration;
-    state.project.audio_duration = duration; state.project.duration = state.project.audio_start + duration; updateLayerDuration(previous); state.time = Math.min(state.time, state.project.duration); state.dirty = true; renderAll();
-    setStatus(`Audio ${duration.toFixed(2)} giÃ¢y Â· video ${state.project.duration.toFixed(2)} giÃ¢y`, true);
-  }
-  function loadAudioUrl(source, data = "", mime = "") {
-    if (state.audioUrl) URL.revokeObjectURL(state.audioUrl);
-    state.audioUrl = "";
-    if (data) {
-      const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
-      state.audioUrl = URL.createObjectURL(new Blob([bytes], { type: mime || "audio/mpeg" }));
-    } else state.audioUrl = source;
-    audioPlayer.src = state.audioUrl || "";
-    audioPlayer.load();
-    audioPlayer.onloadedmetadata = () => setAudioDuration(audioPlayer.duration);
-  }
-  function detachAudio() {
-    audioPlayer.pause(); audioPlayer.onloadedmetadata = null; audioPlayer.removeAttribute("src"); audioPlayer.load();
-    if (state.audioUrl.startsWith("blob:")) URL.revokeObjectURL(state.audioUrl);
-    state.audioUrl = "";
-  }
-  function addAudioFile(file) {
-    const reader = new FileReader();
-    reader.onload = () => {
-      checkpoint(); state.project.audio_source = `embedded://${file.name}`; state.project.audio_data = base64FromDataUrl(reader.result); state.project.audio_mime = file.type || "audio/mpeg"; loadAudioUrl(state.project.audio_source, state.project.audio_data, state.project.audio_mime); setStatus(`ÄÃ£ chá»n ${file.name} Â· Ä‘ang Ä‘á»c thá»i lÆ°á»£ng`); renderAll();
-    };
-    reader.readAsDataURL(file);
-  }
-  function useAudioUrl() {
-    const source = $("audioUrlInput").value.trim();
-    if (!/^https?:\/\/[^\s]+$/i.test(source)) { showToast("URL Ã¢m thanh pháº£i báº¯t Ä‘áº§u báº±ng http:// hoáº·c https://"); return; }
-    checkpoint(); state.project.audio_source = source; state.project.audio_data = ""; state.project.audio_mime = ""; loadAudioUrl(source); renderAll();
-  }
-  function clearAudio() {
-    checkpoint(); const previous = state.project.duration; state.project.audio_source = ""; state.project.audio_data = ""; state.project.audio_mime = ""; state.project.audio_duration = 0; state.project.audio_start = 0; state.project.duration = 30; updateLayerDuration(previous); detachAudio(); renderAll(); setStatus("ÄÃ£ bá» Ã¢m thanh", true);
-  }
-  function updateAudioStart() {
-    if (!state.project.audio_source) return;
-    const value = clamp($("audioStartInput").value, 0, Math.max(0, 3600 - state.project.audio_duration)); checkpoint(); const previous = state.project.duration; state.project.audio_start = value; state.project.duration = Math.min(3600, value + state.project.audio_duration); updateLayerDuration(previous); state.time = Math.min(state.time, state.project.duration); changed(`Ã‚m thanh báº¯t Ä‘áº§u sau ${value.toFixed(1)} giÃ¢y`);
-  }
-  function changeAspect() {
-    const ratio = $("aspectRatioSelect").value; if (ratio === state.project.aspect_ratio) return;
-    const before = canvasSize();
-    const oldWidths = state.project.aspect_ratio === "9:16" ? [1080, 720, 360] : [1920, 1280, 640];
-    const newWidths = ratio === "9:16" ? [1080, 720, 360] : [1920, 1280, 640];
-    const quality = Math.max(0, oldWidths.indexOf(Number(state.project.output_width)));
-    checkpoint(); state.project.aspect_ratio = ratio; const after = canvasSize();
-    state.project.output_width = newWidths[quality] || newWidths[0];
-    state.project.layers.forEach((layer) => { layer.x *= after.width / before.width; layer.y *= after.height / before.height; });
-    changed(`ÄÃ£ Ä‘á»•i khung ${ratio}`);
-  }
-  function updateDuration() {
-    if (state.project.audio_source) return;
-    const value = clamp($("durationInput").value, .1, 3600); if (Math.abs(value - state.project.duration) < .001) return;
-    checkpoint(); const previous = state.project.duration; state.project.duration = value; updateLayerDuration(previous);
-    state.time = Math.min(state.time, value); changed(`ÄÃ£ Ä‘áº·t thá»i lÆ°á»£ng ${value.toFixed(1)} giÃ¢y`);
-  }
-  function updateProjectSetting(key, value, message) {
-    if (state.project[key] === value) return;
-    checkpoint(); state.project[key] = value; changed(message);
-  }
-  function setCamera(key, value) { if (state.project[key] === value) return; checkpoint(); state.project[key] = value; changed("ÄÃ£ cáº­p nháº­t mÃ¡y quay"); }
-  function downloadProject() {
-    const blob = new Blob([JSON.stringify({ ...state.project, format: "paper-cut-studio", version: 2 }, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob); const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${safeFilename(state.project.title, "paper-cut-project")}.pcut`; anchor.click(); URL.revokeObjectURL(url); state.dirty = false; renderAll(); setStatus("ÄÃ£ táº£i dá»± Ã¡n .pcut", true);
-  }
-  function supportedRecordingType() {
-    if (!window.MediaRecorder) return "";
-    const supports = (type) => typeof MediaRecorder.isTypeSupported === "function" ? MediaRecorder.isTypeSupported(type) : type === "video/webm";
-    return ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"]
-      .find(supports) || "";
-  }
-  function cancelVideoExport() {
-    state.cancelExport = true;
-    if (state.exportRecorder && state.exportRecorder.state !== "inactive") state.exportRecorder.stop();
-  }
-  async function exportVideo() {
-    if (state.exporting) { cancelVideoExport(); return; }
-    const mimeType = supportedRecordingType();
-    if (!mimeType || !document.createElement("canvas").captureStream) { showToast("TrÃ¬nh duyá»‡t nÃ y chÆ°a há»— trá»£ xuáº¥t video. HÃ£y má»Ÿ báº±ng Chrome, Edge hoáº·c Safari má»›i."); return; }
-    state.exporting = true; state.cancelExport = false; state.exportRecorder = null;
-    const savedTime = state.time; const chunks = []; let stream = null; let audioStream = null; let exportCanvas = null; let exportError = null;
-    state.playing = false; audioPlayer.pause(); audioPlayer.currentTime = 0; state.time = 0; renderAll(); setStatus("Äang chuáº©n bá»‹ videoâ€¦");
-    try {
-      await Promise.all(state.project.layers.map(async (layer) => {
-        if (!layer.image) return;
-        rememberImage(layer); const image = state.imageCache.get(layerImageSource(layer));
-        if (image?.decode) await image.decode().catch(() => {});
-      }));
-      if (state.cancelExport) return;
-      const size = canvasSize(); exportCanvas = document.createElement("canvas"); exportCanvas.width = state.project.output_width; exportCanvas.height = outputHeight();
-      renderCanvas(exportCanvas, 0, false); stream = exportCanvas.captureStream(state.project.fps);
-      if (state.project.audio_source) {
-        const capture = audioPlayer.captureStream || audioPlayer.mozCaptureStream;
-        if (capture) {
-          audioStream = capture.call(audioPlayer);
-          audioStream.getAudioTracks().forEach((track) => stream.addTrack(track));
-          audioPlayer.pause(); audioPlayer.currentTime = 0;
-          try { audioPlayer.muted = true; await audioPlayer.play(); audioPlayer.pause(); audioPlayer.muted = false; audioPlayer.currentTime = 0; }
-          catch (_) { audioPlayer.muted = false; showToast("Ã‚m thanh cÃ³ thá»ƒ khÃ´ng Ä‘Æ°á»£c phÃ©p thu bá»Ÿi trÃ¬nh duyá»‡t hoáº·c nguá»“n URL."); }
-        } else showToast("TrÃ¬nh duyá»‡t khÃ´ng cho thu Ã¢m thanh; video sáº½ chá»‰ cÃ³ hÃ¬nh.");
-      }
-      const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: state.project.output_width >= 1920 ? 8_000_000 : 4_000_000, audioBitsPerSecond: 192_000 }); state.exportRecorder = recorder;
-      recorder.ondataavailable = (event) => { if (event.data && event.data.size) chunks.push(event.data); };
-      recorder.onerror = (event) => { exportError = event.error || new Error("Lá»—i khi mÃ£ hÃ³a video."); };
-      const recording = new Promise((resolve) => { recorder.onstop = resolve; });
-      recorder.start(500);
-      let previous = performance.now(); let audioStarted = false; let lastStatus = 0;
-      const renderFrame = (now) => {
-        if (state.cancelExport) { if (recorder.state !== "inactive") recorder.stop(); return; }
-        const delta = Math.max(0, (now - previous) / 1000); previous = now;
-        state.time = Math.min(state.project.duration, state.time + delta);
-        renderCanvas(exportCanvas, state.time, false); renderCanvas();
-        $("timelineRange").value = state.time; $("timeLabel").textContent = `${formatTime(state.time)} / ${formatTime(state.project.duration)}`;
-        if (state.project.audio_source && audioStream && !audioStarted && state.time >= state.project.audio_start) {
-          audioStarted = true; audioPlayer.currentTime = 0; audioPlayer.play().catch(() => showToast("KhÃ´ng phÃ¡t Ä‘Æ°á»£c Ã¢m thanh trong video xuáº¥t."));
-        }
-        if (now - lastStatus > 1000) { setStatus(`Äang xuáº¥t video Â· ${Math.round(state.time / state.project.duration * 100)}%`); lastStatus = now; }
-        if (state.time >= state.project.duration) { if (recorder.state !== "inactive") recorder.stop(); return; }
-        state.exportFrame = requestAnimationFrame(renderFrame);
-      };
-      state.exportFrame = requestAnimationFrame(renderFrame);
-      await recording;
-      if (exportError) throw exportError;
-      if (!state.cancelExport && chunks.length) {
-        const blob = new Blob(chunks, { type: recorder.mimeType || mimeType });
-        const extension = (recorder.mimeType || mimeType).includes("mp4") ? "mp4" : "webm";
-        const safeName = safeFilename(state.project.title, "paper-cut-video");
-        const url = URL.createObjectURL(blob); const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${safeName}.${extension}`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-        setStatus(`ÄÃ£ xuáº¥t ${extension.toUpperCase()} Â· ${(blob.size / 1024 / 1024).toFixed(1)} MB`, true);
-      } else if (state.cancelExport) setStatus("ÄÃ£ há»§y xuáº¥t video", true);
-      else throw new Error("KhÃ´ng táº¡o Ä‘Æ°á»£c tá»‡p video.");
-    } catch (error) {
-      showToast(error.message || "KhÃ´ng xuáº¥t Ä‘Æ°á»£c video"); setStatus("Xuáº¥t video tháº¥t báº¡i", true);
-    } finally {
-      if (state.exportFrame) cancelAnimationFrame(state.exportFrame);
-      if (audioStream) audioStream.getTracks().forEach((track) => track.stop());
-      if (stream) stream.getTracks().forEach((track) => track.stop());
-      audioPlayer.pause(); audioPlayer.muted = false; state.exportRecorder = null; state.exporting = false; state.playing = false; state.time = Math.min(savedTime, state.project.duration);
-      renderAll(); if (state.cancelExport) setStatus("ÄÃ£ há»§y xuáº¥t video", true);
-    }
-  }
-  function normalizeLayer(raw) { return { ...baseLayer(raw?.name || "Lá»›p giáº¥y"), ...(raw || {}) }; }
-  function validateProject(data) {
-    if (!data || data.format !== "paper-cut-studio" || ![1, 2].includes(data.version)) throw new Error("File khÃ´ng pháº£i dá»± Ã¡n Paper Cut Studio phiÃªn báº£n 1 hoáº·c 2.");
-    if (!Array.isArray(data.layers) || data.layers.length > 150) throw new Error("Dá»± Ã¡n cÃ³ tá»‘i Ä‘a 150 lá»›p.");
-    const aspect = data.aspect_ratio || "16:9";
-    if (!["16:9", "9:16"].includes(aspect)) throw new Error("Tá»‰ lá»‡ khung hÃ¬nh trong dá»± Ã¡n khÃ´ng há»£p lá»‡.");
-    const project = { ...newProject(aspect), ...data, aspect_ratio: aspect };
-    if (typeof project.duration !== "number" || !Number.isFinite(project.duration) || project.duration < .1 || project.duration > 3600) throw new Error("Thá»i lÆ°á»£ng dá»± Ã¡n pháº£i tá»« 0,1 Ä‘áº¿n 3600 giÃ¢y.");
-    const widths = aspect === "9:16" ? [1080, 720, 360] : [1920, 1280, 640];
-    if (!widths.includes(project.output_width) || ![24, 25, 30, 60].includes(project.fps)) throw new Error("Äá»‹nh dáº¡ng xuáº¥t cá»§a dá»± Ã¡n khÃ´ng há»£p lá»‡.");
-    if (typeof project.title !== "string" || project.title.length > 200) throw new Error("TÃªn dá»± Ã¡n khÃ´ng há»£p lá»‡.");
-    if (typeof project.audio_data === "string" && project.audio_data.length > 120_000_000) throw new Error("Dá»¯ liá»‡u Ã¢m thanh nhÃºng vÆ°á»£t quÃ¡ giá»›i háº¡n.");
-    if (typeof project.audio_source === "string" && project.audio_source.startsWith("embedded://") && !project.audio_data) throw new Error("Dá»¯ liá»‡u Ã¢m thanh nhÃºng khÃ´ng cÃ³ trong dá»± Ã¡n.");
-    const layers = data.layers.map((raw) => {
-      if (!raw || typeof raw !== "object" || typeof raw.image !== "string" || raw.image.length > 70_000_000) throw new Error("Dá»¯ liá»‡u lá»›p áº£nh khÃ´ng há»£p lá»‡ hoáº·c quÃ¡ lá»›n.");
-      const layer = normalizeLayer(raw);
-      for (const key of ["x", "y", "width", "height", "rotation", "opacity", "amplitude", "period", "start", "end", "depth"]) {
-        if (typeof layer[key] !== "number" || !Number.isFinite(layer[key])) throw new Error(`ThÃ´ng sá»‘ lá»›p khÃ´ng há»£p lá»‡: ${key}.`);
-      }
-      if (layer.width < 1 || layer.height < 1 || layer.start > layer.end || layer.start < 0 || layer.end > 3600) throw new Error("Thá»i gian hoáº·c kÃ­ch thÆ°á»›c lá»›p khÃ´ng há»£p lá»‡.");
-      return layer;
-    });
-    return { ...project, layers };
-  }
-  function openProjectFile(file) {
-    if (file.size > 250_000_000) { setStatus(`KhÃ´ng má»Ÿ Ä‘Æ°á»£c ${file.name}: dá»± Ã¡n vÆ°á»£t quÃ¡ giá»›i háº¡n 250 MB.`, true); return; }
-    if (state.dirty && !window.confirm("Dá»± Ã¡n chÆ°a lÆ°u. Má»Ÿ tá»‡p khÃ¡c?")) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const text = String(reader.result || "").replace(/^\uFEFF/, "");
-        const data = validateProject(JSON.parse(text));
-        state.project = data; state.selectedId = data.layers.at(-1)?.id || ""; state.time = 0; state.undo = []; state.redo = []; state.dirty = false;
-        if (data.audio_source) loadAudioUrl(data.audio_source, data.audio_data, data.audio_mime);
-        else detachAudio();
-        renderAll(); setStatus(`ÄÃ£ má»Ÿ ${file.name}`, true);
-      } catch (error) { setStatus(`KhÃ´ng má»Ÿ Ä‘Æ°á»£c ${file.name}: ${error.message || "tá»‡p dá»± Ã¡n khÃ´ng há»£p lá»‡"}`, true); }
-    };
-    reader.onerror = () => setStatus(`KhÃ´ng Ä‘á»c Ä‘Æ°á»£c tá»‡p ${file.name}. HÃ£y chá»n láº¡i tá»‡p vÃ  thá»­ má»Ÿ láº¡i.`, true);
-    reader.readAsText(file);
-  }
-  function createNewProject() {
-    if (state.dirty && !window.confirm("Dá»± Ã¡n chÆ°a lÆ°u. Táº¡o dá»± Ã¡n má»›i?")) return;
-    state.playing = false; detachAudio(); state.project = newProject($("aspectRatioSelect").value); state.selectedId = ""; state.time = 0; state.undo = []; state.redo = []; state.dirty = false; renderAll(); setStatus("ÄÃ£ táº¡o dá»± Ã¡n má»›i", true);
-  }
-  function seek(value) { state.time = clamp(value, 0, state.project.duration); renderTimeline(); renderCanvas(); syncAudio(); }
-  function syncAudio() {
-    if (!state.project.audio_source) return;
-    const relative = state.time - state.project.audio_start;
-    if (relative <= 0) { audioPlayer.pause(); audioPlayer.currentTime = 0; return; }
-    try { audioPlayer.currentTime = relative; } catch (_) { /* metadata may still be loading */ }
-    if (state.playing) audioPlayer.play().catch(() => {}); else audioPlayer.pause();
-  }
-  function animationFrame(timestamp) {
-    if (!state.playing) return;
-    if (!state.lastFrame) state.lastFrame = timestamp;
-    state.time += (timestamp - state.lastFrame) / 1000; state.lastFrame = timestamp;
-    if (state.time >= state.project.duration) {
-      if (state.loopPreview) { state.time %= state.project.duration; syncAudio(); }
-      else { state.time = state.project.duration; state.playing = false; audioPlayer.pause(); $("playButton").textContent = "â–¶"; }
-    }
-    renderTimeline(); renderCanvas();
-    if (state.playing) requestAnimationFrame(animationFrame);
-  }
-  function togglePlay() {
-    if (!state.playing && state.time >= state.project.duration) state.time = 0;
-    state.playing = !state.playing; $("playButton").textContent = state.playing ? "â…¡" : "â–¶"; state.lastFrame = 0; syncAudio();
-    if (state.playing) requestAnimationFrame(animationFrame);
-  }
-  function pointToScene(event) {
-    if (!state.stage) return null;
-    const rect = canvas.getBoundingClientRect(); const x = event.clientX - rect.left; const y = event.clientY - rect.top;
-    if (x < state.stage.x || x > state.stage.x + state.stage.width || y < state.stage.y || y > state.stage.y + state.stage.height) return null;
-    return { x: (x - state.stage.x) / state.stage.scale, y: (y - state.stage.y) / state.stage.scale };
-  }
-  function hitTest(point) {
-    if (!point) return "";
-    for (let index = state.project.layers.length - 1; index >= 0; index -= 1) {
-      const layer = state.project.layers[index]; if (!layer.visible || state.time < layer.start || state.time > layer.end) continue;
-      const visual = motionVisual(layer, state.time); const angle = -visual.rotation * Math.PI / 180;
-      const dx = point.x - visual.x; const dy = point.y - visual.y;
-      const localX = dx * Math.cos(angle) - dy * Math.sin(angle); const localY = dx * Math.sin(angle) + dy * Math.cos(angle);
-      if (Math.abs(localX) <= layer.width / 2 && Math.abs(localY) <= layer.height / 2) return layer.id;
-    }
-    return "";
-  }
-  function pointerDown(event) {
-    const point = pointToScene(event); const id = hitTest(point); selectLayer(id); canvas.focus();
-    if (!id) return;
-    const layer = selectedLayer(); if (!layer || layer.position_locked) return;
-    state.drag = { x: point.x, y: point.y, snapshot: clone(state.project) }; canvas.setPointerCapture(event.pointerId);
-  }
-  function pointerMove(event) {
-    if (!state.drag) return; const point = pointToScene(event); if (!point) return;
-    const layer = selectedLayer(); if (!layer) return;
-    layer.x = clamp(layer.x + point.x - state.drag.x, -3200, 4800); layer.y = clamp(layer.y + point.y - state.drag.y, -3200, 4800); state.drag.x = point.x; state.drag.y = point.y; state.project.layers[state.project.layers.indexOf(layer)] = layer; state.dirty = true; renderInspector(); renderCanvas(); renderLayers();
-  }
-  function pointerUp() {
-    if (!state.drag) return; state.undo.push(state.drag.snapshot); state.redo = []; state.drag = null; renderAll(); setStatus("ÄÃ£ di chuyá»ƒn lá»›p Â· chÆ°a lÆ°u", true);
-  }
-  function undo() { if (!state.undo.length) return; state.redo.push(clone(state.project)); state.project = state.undo.pop(); state.selectedId = state.project.layers.some((l) => l.id === state.selectedId) ? state.selectedId : state.project.layers.at(-1)?.id || ""; renderAll(); setStatus("ÄÃ£ hoÃ n tÃ¡c", true); }
-  function redo() { if (!state.redo.length) return; state.undo.push(clone(state.project)); state.project = state.redo.pop(); renderAll(); setStatus("ÄÃ£ lÃ m láº¡i", true); }
-  function switchTab(tab) {
-    document.querySelectorAll(".tab-button").forEach((button) => button.classList.toggle("active", button.dataset.tab === tab));
-    document.querySelectorAll(".tab-page").forEach((page) => page.classList.toggle("active", page.dataset.page === tab));
-  }
-  function setupEffectGroups() {
-    document.querySelectorAll(".effect-section").forEach((section) => {
-      const heading = section.querySelector("h3"); if (!heading || heading.dataset.bound) return;
-      heading.dataset.bound = "1"; heading.tabIndex = 0; heading.setAttribute("role", "button"); heading.setAttribute("aria-expanded", "false"); section.classList.add("collapsed");
-      const toggle = () => { const expanded = section.classList.toggle("collapsed") === false; heading.setAttribute("aria-expanded", String(expanded)); };
-      heading.addEventListener("click", toggle); heading.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); } });
-    });
-  }
-  function setupMotionOptions() { motionOptions.forEach(([label, value]) => { const option = document.createElement("option"); option.textContent = label; option.value = value; $("motionSelect").appendChild(option); }); }
-  function setupEvents() {
-    setupMotionOptions();
-    setupEffectGroups();
-    $("sampleSceneButton").addEventListener("click", openSampleScene); $("newProjectButton").addEventListener("click", createNewProject); $("openProjectButton").addEventListener("click", () => $("projectFileInput").click()); $("saveProjectButton").addEventListener("click", downloadProject); $("exportVideoButton").addEventListener("click", exportVideo);
-    $("projectFileInput").addEventListener("change", (event) => { if (event.target.files[0]) openProjectFile(event.target.files[0]); event.target.value = ""; });
-    $("imageFileInput").addEventListener("change", (event) => { [...event.target.files].forEach(addImageFile); event.target.value = ""; }); $("audioFileInput").addEventListener("change", (event) => { if (event.target.files[0]) addAudioFile(event.target.files[0]); event.target.value = ""; });
-    $("clearAudioButton").addEventListener("click", clearAudio); $("addEmptyLayerButton").addEventListener("click", addEmptyLayer); $("duplicateLayerButton").addEventListener("click", duplicateLayer); $("deleteLayerButton").addEventListener("click", deleteLayer);
-    $("moveLayerUpButton").addEventListener("click", () => moveLayer(1)); $("moveLayerDownButton").addEventListener("click", () => moveLayer(-1)); $("undoButton").addEventListener("click", undo); $("redoButton").addEventListener("click", redo);
-    $("timelineToggleButton").addEventListener("click", () => { state.timelineVisible = !state.timelineVisible; renderAll(); }); $("timelineStartButton").addEventListener("click", () => { state.playing = false; $("playButton").textContent = "â–¶"; seek(0); }); $("playButton").addEventListener("click", togglePlay); $("timelineRange").addEventListener("input", (event) => seek(event.target.value)); $("loopPreviewInput").addEventListener("change", (event) => { state.loopPreview = event.target.checked; });
-    $("aspectRatioSelect").addEventListener("change", changeAspect); $("cameraSelect").addEventListener("change", (event) => setCamera("camera", event.target.value)); $("zoomInput").addEventListener("change", (event) => setCamera("zoom", clamp(event.target.value, 0, 30)));
-    $("projectTitleInput").addEventListener("change", (event) => updateProjectSetting("title", event.target.value.trim().slice(0, 200) || "Dá»± Ã¡n giáº¥y Lite", "ÄÃ£ Ä‘á»•i tÃªn dá»± Ã¡n"));
-    $("durationInput").addEventListener("change", updateDuration); $("outputWidthSelect").addEventListener("change", (event) => updateProjectSetting("output_width", Number(event.target.value), "ÄÃ£ Ä‘á»•i Ä‘á»™ phÃ¢n giáº£i")); $("fpsSelect").addEventListener("change", (event) => updateProjectSetting("fps", Number(event.target.value), "ÄÃ£ Ä‘á»•i tá»‘c Ä‘á»™ khung hÃ¬nh"));
-    $("audioStartInput").addEventListener("change", updateAudioStart); $("useAudioUrlButton").addEventListener("click", useAudioUrl);
-    $("motionSelect").addEventListener("change", (event) => changeMotion(event.target.value)); $("resetMotionButton").addEventListener("click", resetMotion);
-    bindLayerField("pathXInput", "path_x", (value) => clamp(value, -6400, 6400)); bindLayerField("pathYInput", "path_y", (value) => clamp(value, -6400, 6400)); bindLayerField("pathBendInput", "path_bend", (value) => clamp(value, -3200, 3200)); bindLayerField("exitXInput", "exit_x", (value) => clamp(value, -6400, 6400)); bindLayerField("exitYInput", "exit_y", (value) => clamp(value, -6400, 6400)); bindLayerField("holdTimeInput", "hold_time", (value) => clamp(value, 0, 3600)); bindLayerField("depthInput", "depth", (value) => clamp(value, 0, 1));
-    bindLayerField("amplitudeInput", "amplitude", (value) => clamp(value, 0, 500)); bindLayerField("periodInput", "period", (value) => clamp(value, .1, 3600)); bindLayerField("anchorSelect", "anchor"); bindLayerField("loopInput", "loop");
-    bindLayerField("xInput", "x", (value) => clamp(value, -3200, 4800)); bindLayerField("yInput", "y", (value) => clamp(value, -3200, 4800)); bindLayerField("widthInput", "width", (value) => clamp(value, 1, 6400)); bindLayerField("heightInput", "height", (value) => clamp(value, 1, 6400)); bindLayerField("rotationInput", "rotation", (value) => clamp(value, -360, 360)); bindLayerField("startInput", "start", (value) => clamp(value, 0, 3600)); bindLayerField("endInput", "end", (value) => clamp(value, 0, 3600)); bindLayerField("opacityInput", "opacity", (value) => clamp(value, 0, 100) / 100); bindLayerField("lockInput", "position_locked"); bindLayerField("shadowInput", "shadow");
-    bindLayerField("brightnessInput", "brightness", (value) => clamp(value, -100, 100)); bindLayerField("flickerSelect", "flicker"); bindLayerField("flickerIntensityInput", "flicker_intensity", (value) => clamp(value, 0, 100)); bindLayerField("flickerSpeedInput", "flicker_speed", (value) => clamp(value, .1, 20));
-    bindLayerField("glowEnabledInput", "glow_enabled"); bindLayerField("glowRadiusInput", "glow_radius", (value) => clamp(value, 0, 160)); bindLayerField("glowStrengthInput", "glow_strength", (value) => clamp(value, 0, 100) / 100); bindLayerField("glowColorInput", "glow_color"); bindLayerField("appearanceSelect", "appearance"); bindLayerField("appearanceDurationInput", "appearance_duration", (value) => clamp(value, 0, 3600));
-    bindLayerField("shadowAngleInput", "shadow_angle", (value) => clamp(value, -360, 360)); bindLayerField("shadowDistanceInput", "shadow_distance", (value) => clamp(value, 0, 200)); bindLayerField("shadowBlurInput", "shadow_blur", (value) => clamp(value, 0, 80)); bindLayerField("shadowOpacityInput", "shadow_opacity", (value) => clamp(value, 0, 100) / 100);
-    bindLayerField("raysInput", "rays", (value) => clamp(value, 0, 100)); bindLayerField("raysAngleInput", "rays_angle", (value) => clamp(value, -360, 360)); bindLayerField("raysWidthInput", "rays_width", (value) => clamp(value, 1, 160));
-    bindLayerField("particlesInput", "particles", (value) => clamp(value, 0, 200)); bindLayerField("particleSizeInput", "particle_size", (value) => clamp(value, .5, 30)); bindLayerField("particleSpeedInput", "particle_speed", (value) => clamp(value, 0, 200)); bindLayerField("fogInput", "fog", (value) => clamp(value, 0, 100));
-    bindLayerField("colorShiftInput", "color_shift", (value) => clamp(value, 0, 100)); bindLayerField("colorFromInput", "color_from"); bindLayerField("colorToInput", "color_to");
-    $("applyPresetButton").addEventListener("click", applyPreset); $("resetEffectsButton").addEventListener("click", resetEffects);
-    document.querySelectorAll(".tab-button").forEach((button) => button.addEventListener("click", () => switchTab(button.dataset.tab)));
-    canvas.addEventListener("pointerdown", pointerDown); canvas.addEventListener("pointermove", pointerMove); canvas.addEventListener("pointerup", pointerUp); canvas.addEventListener("pointercancel", pointerUp);
-    window.addEventListener("resize", renderCanvas);
-    window.addEventListener("beforeunload", (event) => { if (state.dirty) { event.preventDefault(); event.returnValue = ""; } });
-    window.addEventListener("dragover", (event) => { if ([...(event.dataTransfer?.items || [])].some((item) => item.kind === "file")) event.preventDefault(); });
-    window.addEventListener("drop", (event) => {
-      const files = [...(event.dataTransfer?.files || [])]; const images = files.filter((file) => file.type.startsWith("image/"));
-      if (images.length) { event.preventDefault(); images.forEach(addImageFile); }
-    });
-    window.addEventListener("keydown", (event) => {
-      const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName);
-      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
-        const key = event.key.toLowerCase();
-        if (key === "n" && !typing) { event.preventDefault(); createNewProject(); return; }
-        if (key === "o" && !typing) { event.preventDefault(); $("projectFileInput").click(); return; }
-        if (key === "s") { event.preventDefault(); downloadProject(); return; }
-        if (key === "e" && !typing) { event.preventDefault(); exportVideo(); return; }
-        if (key === "d" && !typing && selectedLayer()) { event.preventDefault(); duplicateLayer(); return; }
-        if (key === "z" && !typing) { event.preventDefault(); event.shiftKey ? redo() : undo(); return; }
-        if (key === "y" && !typing) { event.preventDefault(); redo(); return; }
-        if (key === "i" && !typing) { event.preventDefault(); $("imageFileInput").click(); return; }
-      }
-      if (event.code === "Space" && !typing && document.activeElement?.tagName !== "BUTTON") { event.preventDefault(); togglePlay(); return; }
-      if (event.key === "F1") { event.preventDefault(); showToast("Ctrl+N: má»›i Â· Ctrl+O: má»Ÿ Â· Ctrl+S: lÆ°u Â· Ctrl+E: xuáº¥t Â· Ctrl+Z/Y: hoÃ n tÃ¡c/lÃ m láº¡i Â· Ctrl+D: nhÃ¢n lá»›p Â· Space: phÃ¡t/dá»«ng"); return; }
-      if (!selectedLayer() || typing || document.activeElement?.tagName === "BUTTON") return;
-      const step = event.shiftKey ? 25 : 5;
-      if (event.key === "ArrowLeft") { event.preventDefault(); nudge(-step, 0); }
-      if (event.key === "ArrowRight") { event.preventDefault(); nudge(step, 0); }
-      if (event.key === "ArrowUp") { event.preventDefault(); nudge(0, -step); }
-      if (event.key === "ArrowDown") { event.preventDefault(); nudge(0, step); }
-      if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); deleteLayer(); }
-    });
-  }
-  setupEvents(); renderAll(); setStatus("Äang má»Ÿ cáº£nh máº«uâ€¦"); openSampleScene();
-})();
+  function renderCanvas(target = canvas, time = state.time, showSóÎ6¶‰ËkºwµçYZYÚˆŒŒÍHK™šY‹MKK˜Ù[\ˆ‹ŒKˆ—KˆÈ“pèH8n¨ÚH‹ÈˆÌNˆÚYˆŒÌZYÚˆŒŒÍHK™šY‹ŒL˜Ù[\ˆ‹ŒKˆ—KˆÈğèH‹ÈˆŒMKNˆŒŒMKÚYˆŒÌ‹ZYÚˆLHKœİØ^H‹‹˜›İÛH‹™YH—KˆÈ’ØHxnà[ˆøn¨Ûš°èZH‹ÈˆNˆŒKÚYˆŒÌËZYÚˆŒÍÍHKœİØ^H‹‹˜›İÛH‹K™›İÙ\‹[Y—KˆÈ’ØHxnà[ˆøn¨Ûš8n¨ÚH‹ÈˆÍNˆNKÚYˆŒ‹ZYÚˆHKœİØ^H‹‹˜›İÛH‹Kˆ‹KˆNÂˆÛÛœİ^Y\œÈHŞÈ‹‹˜˜\ÙS^Y\Š¸näZHøn¨Ûš0­È™ğíHš0è°è1$xnäÚHŠK[XYÙNˆ˜XÚÙÜ›İ[™ˆÚYÈ‹NˆZYÚÈ‹ÚYZYÚ\ˆ[\]WÜÛİˆ˜˜XÚÙÜ›İ[™‹š]ˆ˜Ûİ™\ˆ‹[™ˆ›Ú™Xİ™\˜][ÛˆWNÂˆ›Üˆ
+][™^HÈ[™^™YÚ[ÛœË›[™İÈ[™^
+ÏHJHÂˆÛÛœİÛ˜[YK™Xİ[İ[Û‹[\]YK\š[Ù[˜ÚÜ‹\X\Ú×HH™YÚ[ÛœÖÚ[™^NÂˆÛÛœİ[XYÙHH]ØZ]Ü›Ü\ÜÙ]
+]\Ë™XİX\ÚÊNÂˆ^Y\œËœ\Ú
+È‹‹˜˜\ÙS^Y\Š˜[YJK[XYÙKˆ
+™Xİ
+È™XİÚYÈŠH
+ˆMŒNˆ
+™XİH
+È™XİšZYÚÈŠH
+ˆLÚYˆ™XİÚY
+ˆMŒZYÚˆ™XİšZYÚ
+ˆL[İ[Û‹[\]YK\š[Ù[˜ÚÜ‹\\ÙNˆ[™^
+ˆŒË[\]WÜÛİˆYXÙKIÚ[™^X[™ˆ›Ú™Xİ™\˜][ÛˆJNÂˆBˆYˆ
+\ÜXİOOHNŒMˆŠHÂˆÛÛœİXÙ[Y[ÈHÖÌMÌMLÌKÍŒŒÌKWKÍÌMKLLŒKÌLÍKLKÌKÌMŒMLÌKÍÍMKMÍ—WNÂˆ^Y\œÖÌKHLÈ^Y\œÖÌKHHÈ^Y\œÖÌKÚYHLÈ^Y\œÖÌKšZYÚHMŒÂˆXÙ[Y[Ë™›Ü‘XXÚ
+
+ŞKØØ[WK[™^
+HOˆÈÛÛœİ^Y\ˆH^Y\œÖÚ[™^
+ÈWNÈ^Y\‹HÈ^Y\‹HHNÈ^Y\‹ÚY
+HØØ[NÈ^Y\‹šZYÚ
+HØØ[NÈJNÂˆBˆ›Ú™Xİ›^Y\œÈH^Y\œÎÈ™]\›ˆ›Ú™XİÂˆBˆ[˜İ[Ûˆİ™Ô™Ñ]JÚYZYÚ›ÙJHÂˆÛÛœİX\šİ\Hİ™È[œÏHš‹ËİİİËÌË›Ü™ËÌŒÜİ™ÈˆÚYH‰İÚYHˆZYÚH‰ÚZYÚHˆšY]Ğ›ŞHŒ	İÚYH	ÚZYÚH‰Ø›Ù_OÜİ™Ï˜Âˆ™]\›ˆ™]È›ÛZ\ÙJ
+™\ÛÛ™K™Z™Xİ
+HOˆÂˆÛÛœİ[XYÙHH™]È[XYÙJ
+NÂˆ[XYÙK›Û›ØYH
+
+HOˆÂˆHÈÛÛœİİ\™˜XÙHHØİ[Y[˜Ü™X]Q[[Y[
+˜Ø[˜\ÈŠNÈİ\™˜XÙKÚYHÚYÈİ\™˜XÙKšZYÚHZYÚÈİ\™˜XÙK™Ù]ÛÛ^
+Œ™ŠK™˜]Ò[XYÙJ[XYÙKÚYZYÚ
+NÈ™\ÛÛ™J˜\ÙMœ›ÛQ]U\›
+İ\™˜XÙKÑ]UT“
+š[XYÙKÜ™ÈŠJJNÈBˆØ]Ú
+\œ›ÜŠHÈ™Z™Xİ
+\œ›ÜŠNÈBˆNÂˆ[XYÙK›Û™\œ›ÜˆH
+
+HOˆ™Z™Xİ
+™]È\œ›ÜŠ’Ú0í™È8nàÈ8n¨[È8n¨ÛšÚÈøn¨ÛšxnªİKˆŠJNÂˆ[XYÙKœÜ˜ÈH]Nš[XYÙKÜİ™ÊŞ[ØÚ\œÙ]]]‹N	Ù[˜ÛÙUT’PÛÛ\Û™[
+X\šİ\
+_XÂˆJNÂˆBˆ\Ş[˜È[˜İ[ÛˆÜ™X]TØ[\T›Ú™Xİ
+\ÜXİHŒMHŠHÂˆHÈ™]\›ˆ]ØZ]Ü™X]Q\ÚİÜØ[\T›Ú™Xİ
+\ÜXİ
+NÈHØ]Ú
+ÊHÈÊˆØØ[š[H[ÙHX^H›ØÚÈ™]ÚÈÙY\HÙ[‹XÛÛZ[™Y˜[˜XÚËˆ
+‹ÈBˆÛÛœİÚ^™HH\ÜXİOOHNŒMˆˆÈÈÚYˆLZYÚˆMŒHˆÈÚYˆMŒZYÚˆLNÂˆÛÛœİÜš^›ÛˆH\ÜXİOOHNŒMˆˆÈLLˆŒÂˆÛÛœİ˜XÚÙÜ›İ[™H]ØZ]İ™Ô™Ñ]JÚ^™KÚYÚ^™KšZYÚYœÏ[™X\‘Ü˜YY[YHœÚŞHˆHŒˆLHŒHİÜİÜXÛÛÜHˆØNYˆ‹ÏİÜÙ™œÙ]HŒHˆİÜXÛÛÜHˆÙY˜YH‹ÏÛ[™X\‘Ü˜YY[[™X\‘Ü˜YY[YHš[ˆHŒˆLHŒHİÜİÜXÛÛÜHˆÎLXYÌÈ‹ÏİÜÙ™œÙ]HŒHˆİÜXÛÛÜHˆÍLÍ™H‹ÏÛ[™X\‘Ü˜YY[ÙYœÏ™XİÚYHŒL	HˆZYÚHŒL	Hˆš[H\›
+ÜÚŞJH‹ÏÚ\˜ÛHŞH‰ÜÚ^™KÚY
+ˆÎHˆŞOH‰ÜÚ^™KšZYÚ
+ˆŒNHˆH‰ÜÚ^™KÚY
+ˆŒßHˆš[HˆÙ™™ŒX™HˆÜXÚ]OH‹ˆ‹Ï]H“L	ÚÜš^›ÛŸHIÜÚ^™KÚY
+ˆŒŒßH	ÚÜš^›ÛˆHMŒH	ÜÚ^™KÚY
+ˆ_H	ÚÜš^›ÛŸH	ÜÚ^™KÚYH	ÚÜš^›ÛˆHŒH‰ÜÚ^™KšZYÚHˆˆš[H\›
+Ú[
+H‹Ï]H“L	ÚÜš^›Ûˆ
+ÈLŒHIÜÚ^™KÚY
+ˆŸH	ÚÜš^›ÛˆHLH	ÜÚ^™KÚYH	ÚÜš^›Ûˆ
+ÈLLH‰ÜÚ^™KšZYÚHˆˆš[HˆØØ™È‹ÏÈ˜[œÙ›Ü›OH˜[œÛ]J	ÜÚ^™KÚY
+ˆ_H	ÚÜš^›Ûˆ
+È
+Ú^™KšZYÚHÜš^›ÛŠH
+ˆŒJHØØ[J	ÜÚ^™KÚYÈMŒJH]H“KLŒŒŒLMHŒŒŒˆˆš[HˆØNMLÍÈ‹Ï]H“KLNMRNŒNMRLNˆˆš[HˆÙŒYØMˆİ›ÚÙOHˆÙ™™ŒYˆˆİ›ÚÙK]ÚYH‹Ï]H“KMHÌUŒNMRMVˆˆš[HˆÎMXÍˆ‹Ï™XİH‹LMLˆOHLˆÚYHMˆˆZYÚHMˆˆHˆš[HˆÎL˜Î‹Ï™XİHMˆOHLˆÚYHMˆˆZYÚHMˆˆHˆš[HˆÎL˜Î‹Ï]H“KLMNÎÌ“KLLŒˆÌ“NˆÎÌ“LLŒˆÌˆˆİ›ÚÙOHˆÙ™X™ˆİ›ÚÙK]ÚYH‹ÏÙÏ˜
+NÂˆÛÛœİÛİYH]ØZ]İ™Ô™Ñ]JÌŒÈš[HˆÙ™™™ŒˆˆÜXÚ]OH‹H[\ÙHŞHŒNLˆŞOHŒMMHˆHŒMHˆOHÌˆ‹ÏÚ\˜ÛHŞHŒLÌˆŞOHŒLLˆHÍH‹ÏÚ\˜ÛHŞHŒŒÌˆŞOHLˆHMˆ‹ÏÚ\˜ÛHŞHŒÌHˆŞOHŒLÍHˆHÌˆ‹Ï[\ÙHŞHÌˆŞOHŒMŒˆHŒLHˆOHN‹ÏÙÏ˜
+NÂˆÛÛœİ™YHH]ØZ]İ™Ô™Ñ]JMŒL]H“LŒLMHŒLLˆŒLÌÍˆLLˆš[H››Û™Hˆİ›ÚÙOHˆÍÍMÌØÈˆİ›ÚÙK]ÚYHNˆİ›ÚÙK[[™XØ\Hœ›İ[™‹Ï]H“LÈÍTLNHÍŒLÍLLLÈÍŒLÎHLHŒÌLMTLÎMHHÍˆŒˆš[H››Û™Hˆİ›ÚÙOHˆÍÍMÌØÈˆİ›ÚÙK]ÚYHŒHˆİ›ÚÙK[[™XØ\Hœ›İ[™‹ÏÈš[HˆÍNÍHÚ\˜ÛHŞHŒMHˆŞOHŒMHˆHŒLLˆ‹ÏÚ\˜ÛHŞHŒÎˆŞOHŒŒHˆHŒML‹ÏÚ\˜ÛHŞHLˆŞOHŒÍHˆHŒLMˆ‹ÏÚ\˜ÛHŞHLˆˆŞOHHˆHˆ‹ÏÚ\˜ÛHŞHMHˆŞOHÍHˆH‹ÏÙÏÈš[HˆÍÍÎMÍYHˆÜXÚ]OH‹ÍHÚ\˜ÛHŞHŒŒHˆŞOHŒMÌˆHÎ‹ÏÚ\˜ÛHŞHŒÍMˆŞOHŒŒHˆHÌ‹ÏÚ\˜ÛHŞHŒLNˆŞOHŒÌŒˆHMH‹ÏÙÏ˜
+NÂˆÛÛœİ›İÙ\œÈH]ØZ]İ™Ô™Ñ]JLŒÈİ›ÚÙOHˆÍM˜ˆİ›ÚÙK]ÚYHŒMˆš[H››Û™H]H“LLMHŒNMHÌLHMÌLŒŒLÌÌHMSMŒŒMLLLNLMŒŒMMÌÌŒLLÌMÍŒŒMÌŒÌÍMÍH‹Ï]H“LLMˆÌLKMÍKMLNLM\LHŒÎLMÌMNLLKLKNLLÓMÌŒKMÌ‹MMKNMLŒLÈŒˆMSMŒLLNKMLˆM‹LLKMˆMËNMˆÎSMÍÌLKMÌMNNLÎHMÍÈ‹ÏÙÏÈš[HˆÙŒ˜™LÈÚ\˜ÛHŞHŒLHˆŞOHŒMNˆHŒÌH‹ÏÚ\˜ÛHŞHŒHˆŞOHŒLÌÈˆHŒH‹ÏÚ\˜ÛHŞHLˆŞOHŒMÎˆHŒÌˆ‹ÏÚ\˜ÛHŞHŒLˆŞOHŒLNˆHŒÌ‹ÏÚ\˜ÛHŞHÍˆŞOHŒMŒÈˆHŒÌH‹ÏÙÏÈš[HˆÙYYLHÚ\˜ÛHŞHŒLHˆŞOHŒMMÈˆHŒLˆ‹ÏÚ\˜ÛHŞHŒMHˆŞOHŒMNˆHŒLˆ‹ÏÚ\˜ÛHŞHŒLHˆŞOHŒLÎˆHŒLˆ‹ÏÚ\˜ÛHŞHŒLHˆŞOHŒMÎˆHŒLˆ‹ÏÚ\˜ÛHŞHŒÈˆŞOHŒLÌÈˆHŒLˆ‹ÏÚ\˜ÛHŞHŒÌÈˆŞOHŒLÌÈˆHŒLˆ‹ÏÚ\˜ÛHŞHŒHˆŞOHŒLMHˆHŒLˆ‹ÏÚ\˜ÛHŞHŒHˆŞOHŒMLHˆHŒLˆ‹ÏÙÏ˜
+NÂˆÛÛœİ›Ú™XİH™]Ô›Ú™Xİ
+\ÜXİ
+NÈ›Ú™Xİ]HH“™ğíHš0è›Û™ÈÚpìÈÈ›Ú™XİœØ[\WÜØÙ[™HHšİ\ÙHÂˆÛÛœİYH
+˜[YK[XYÙKKÚYZYÚ^˜HHßJHOˆ
+È‹‹˜˜\ÙS^Y\Š˜[YJK[XYÙKKÚYZYÚ[™ˆ›Ú™Xİ™\˜][Û‹‹‹™^˜HJNÂˆ›Ú™Xİ›^Y\œÈHÂˆY
+¸näZHøn¨Ûš0­È™ğíHš0è°è1$xnäÚH‹˜XÚÙÜ›İ[™Ú^™KÚYÈ‹Ú^™KšZYÚÈ‹Ú^™KÚYÚ^™KšZYÚÈš]ˆ˜Ûİ™\ˆ‹\ˆJKˆY
+“pèH°èZH‹ÛİYÚ^™KÚY
+ˆŒM‹Ú^™KšZYÚ
+ˆ
+\ÜXİOOHNŒMˆˆÈŒNHˆŒMŠKÚ^™KÚY
+ˆŒËÚ^™KÚY
+ˆŒÈ
+ˆŒÈÌÈ[İ[Ûˆ™šY‹[\]YNˆŒ‹\š[ÙˆË\ˆŒHJKˆY
+“pèHÚxnëØH‹ÛİYÚ^™KÚY
+ˆL‹Ú^™KšZYÚ
+ˆ
+\ÜXİOOHNŒMˆˆÈŒHˆŒŒŠKÚ^™KÚY
+ˆŒÚ^™KÚY
+ˆŒ
+ˆŒÈÌÈ[İ[Ûˆ™šY‹[\]YNˆMK\š[ÙˆK\ˆŒHJKˆY
+“pèH8n¨ÚH‹ÛİYÚ^™KÚY
+ˆÚ^™KšZYÚ
+ˆ
+\ÜXİOOHNŒMˆˆÈŒMˆˆŒMJKÚ^™KÚY
+ˆŒÚ^™KÚY
+ˆŒ
+ˆŒÈÌÈ[İ[Ûˆ™šY‹[\]YNˆŒ\š[Ùˆ\ÙNˆ‹\ˆŒHJKˆY
+ğèH‹™YKÚ^™KÚY
+ˆŒL‹Ú^™KšZYÚ
+ˆÍ‹Ú^™KÚY
+ˆŒŒ‹Ú^™KšZYÚ
+ˆKÈ[İ[ÛˆœİØ^H‹[\]YNˆ\š[Ùˆ‹[˜ÚÜˆ˜›İÛH‹\ˆJKˆY
+’ØHxnà[ˆøn¨Ûš°èZH‹›İÙ\œËÚ^™KÚY
+ˆŒKÚ^™KšZYÚ
+ˆMÚ^™KÚY
+ˆŒÍÚ^™KÚY
+ˆŒÍ
+ˆŒÈLÈ[İ[ÛˆœİØ^H‹[\]YNˆ‹\š[Ùˆ[˜ÚÜˆ˜›İÛH‹\ˆHJKˆY
+’ØHxnà[ˆøn¨Ûš8n¨ÚH‹›İÙ\œËÚ^™KÚY
+ˆ‹Ú^™KšZYÚ
+ˆMKÚ^™KÚY
+ˆŒÌ‹Ú^™KÚY
+ˆŒÌˆ
+ˆŒÈLÈ[İ[ÛˆœİØ^H‹[\]YNˆ‹\š[Ùˆ\ÙNˆ‹[˜ÚÜˆ˜›İÛH‹\ˆHJKˆNÂˆYˆ
+\ÜXİOOHNŒMˆŠHÂˆ›Ú™Xİ›^Y\œÖÌWKHÚ^™KÚY
+ˆŒÌÈ›Ú™Xİ›^Y\œÖÌWKHHÚ^™KšZYÚ
+ˆŒMÂˆ›Ú™Xİ›^Y\œÖÌ—KHÚ^™KÚY
+ˆÌÈ›Ú™Xİ›^Y\œÖÌ—KHHÚ^™KšZYÚ
+ˆŒŒÂˆ›Ú™Xİ›^Y\œÖÌ×KHÚ^™KÚY
+ˆMNÈ›Ú™Xİ›^Y\œÖÌ×KHHÚ^™KšZYÚ
+ˆŒLÂˆ›Ú™Xİ›^Y\œÖÍKHÚ^™KÚY
+ˆŒMNÈ›Ú™Xİ›^Y\œÖÍKHHÚ^™KšZYÚ
+ˆÎÂˆ›Ú™Xİ›^Y\œÖÍWKHÚ^™KÚY
+ˆŒŒNÈ›Ú™Xİ›^Y\œÖÍWKHHÚ^™KšZYÚ
+ˆMNÂˆ›Ú™Xİ›^Y\œÖÍ—KHÚ^™KÚY
+ˆÈ›Ú™Xİ›^Y\œÖÍ—KHHÚ^™KšZYÚ
+ˆMÂˆBˆ™]\›ˆ›Ú™XİÂˆBˆ\Ş[˜È[˜İ[ÛˆÜ[”Ø[\TØÙ[™J\ÜXİ
+HÂˆYˆ
+İ]K™\H	‰ˆ]Ú[™İË˜ÛÛ™š\›J‘8nìH0è[ˆÚ1¬H1¬KˆxnçÈøn¨ÛšxnªİOÈŠJH™]\›ÂˆHÂˆİ]Kœ^Z[™ÈH˜[ÙNÈÛÛœİ›Ú™XİH]ØZ]Ü™X]TØ[\T›Ú™Xİ
+\ÜXİ	
+˜\ÜXİ˜][ÔÙ[XİŠK˜[YJNÂˆİ]Kœ›Ú™XİH›Ú™XİÈİ]KœÙ[XİYYH›Ú™Xİ›^Y\œË˜]
+LJOËšYˆÈİ]K[YHHÈİ]K[™ÈH×NÈİ]Kœ™YÈH×NÈİ]K™\HH˜[ÙNÂˆ]XÚ]Y[Ê
+NÈ™[™\[
+
+NÈİÚ]ÚÛÜšÜÜXÙT[™[
+›^Y\œÈŠNÈÙ]İ]\Ê1$0èÈxnçÈøn¨ÛšxnªİH0­È™ğíHš0è›Û™ÈÚpìÈ
+	Ü›Ú™Xİ˜\ÜXİÜ˜][ßJXYJNÂˆHØ]Ú
+\œ›ÜŠHÈÚİÕØ\İ
+\œ›Ü‹›Y\ÜØYÙH’Ú0í™È8n¨[È1$q¬8nèØÈøn¨ÛšxnªİHŠNÈBˆBˆ\Ş[˜È[˜İ[ÛˆÜ[“ÜšYÚ[˜[ØÙ[™J
+HÂˆYˆ
+İ]K™\H	‰ˆ]Ú[™İË˜ÛÛ™š\›J‘8nìH0è[ˆÚ1¬H1¬KˆxnçÈ8n¨ÛšønäXÈ1*[šÈŠJH™]\›ÂˆHÂˆÛÛœİ˜][ÈH	
+˜\ÜXİ˜][ÔÙ[XİŠK˜[YNÂˆÛÛœİ[XYÙQ]HH]ØZ]™]Ú[XYÙQ]J‹‹‹Ø\ÜÙ]ËÛÜšYÚ[˜[œ™ÈŠNÂˆÛÛœİ[XYÙHH]ØZ]™]È›ÛZ\ÙJ
+™\ÛÛ™K™Z™Xİ
+HOˆÂˆÛÛœİ[[Y[H™]È[XYÙJ
+NÈ[[Y[›Û›ØYH
+
+HOˆ™\ÛÛ™J[[Y[
+NÈ[[Y[›Û™\œ›ÜˆH
+
+HOˆ™Z™Xİ
+™]È\œ›ÜŠ’Ú0í™È1$xnãXÈ1$q¬8nèØÈ8n¨ÛšxnªİHønäXËˆŠJNÂˆ[[Y[œÜ˜ÈH]Nš[XYÙKÜ™ÎØ˜\ÙM	Ú[XYÙQ]_XÂˆJNÂˆÛÛœİÚ^™HH˜][ÈOOHNŒMˆˆÈÈÚYˆLZYÚˆMŒHˆÈÚYˆMŒZYÚˆLNÂˆÛÛœİØØ[HHX]›Z[ŠÚ^™KÚYÈ[XYÙK›˜]\˜[ÚYÚ^™KšZYÚÈ[XYÙK›˜]\˜[ZYÚ
+NÂˆÛÛœİ›Ú™XİH™]Ô›Ú™Xİ
+˜][ÊNÈ›Ú™Xİ]HHøn¨ÛšønäXÈ1*[šÈ›Ú™XİœØ[\WÜØÙ[™HH›ÜšYÚ[˜[ÂˆÛÛœİ^Y\ˆHÈ‹‹˜˜\ÙS^Y\Šøn¨ÛšønäXÈŠK[XYÙNˆ[XYÙQ]KˆÚ^™KÚYÈ‹NˆÚ^™KšZYÚÈ‹ÚYˆ[XYÙK›˜]\˜[ÚY
+ˆØØ[KZYÚˆ[XYÙK›˜]\˜[ZYÚ
+ˆØØ[K[™ˆ›Ú™Xİ™\˜][ÛˆNÂˆ›Ú™Xİ›^Y\œÈHÛ^Y\—NÂˆİ]Kœ^Z[™ÈH˜[ÙNÈ]XÚ]Y[Ê
+NÈİ]Kœ›Ú™XİH›Ú™XİÈİ]KœÙ[XİYYH^Y\‹šYÈİ]K[YHHÈİ]K[™ÈH×NÈİ]Kœ™YÈH×NÈİ]K™\HH˜[ÙNÂˆ™[™\[
+
+NÈİÚ]ÚÛÜšÜÜXÙT[™[
+›^Y\œÈŠNÈÙ]İ]\Ê±$0èÈxnçÈ8n¨ÛšønäXÈ1*[š‹YJNÂˆHØ]Ú
+\œ›ÜŠHÈÚİÕØ\İ
+\œ›Ü‹›Y\ÜØYÙH’Ú0í™ÈxnçÈ1$q¬8nèØÈ8n¨ÛšxnªİHønäXËˆŠNÈBˆBˆ[˜İ[Ûˆ\]S^Y\‘\˜][ÛŠ™]š[İ\Ñ\˜][ÛŠHÂˆ›Üˆ
+ÛÛœİ^Y\ˆÙˆİ]Kœ›Ú™Xİ›^Y\œÊHÂˆYˆ
+X]˜XœÊ[X™\Š^Y\‹™[™
+HH™]š[İ\Ñ\˜][ÛŠHŒJH^Y\‹™[™Hİ]Kœ›Ú™Xİ™\˜][ÛÂˆ^Y\‹œİ\HX]›Z[Š^Y\‹œİ\İ]Kœ›Ú™Xİ™\˜][ÛŠNÈ^Y\‹™[™HX]›X^
+^Y\‹œİ\X]›Z[Š^Y\‹™[™İ]Kœ›Ú™Xİ™\˜][ÛŠJNÂˆBˆBˆ[˜İ[ÛˆÙ]]Y[Ñ\˜][ÛŠ\˜][ÛŠHÂˆYˆ
+S[X™\‹š\Ñš[š]J\˜][ÛŠH\˜][ÛˆH
+H™]\›ÂˆYˆ
+İ]Kœ›Ú™Xİ˜]Y[×Üİ\
+È\˜][ÛˆˆÍŒ
+HÂˆÛÛœİ™]š[İ\ÈHİ]Kœ›Ú™Xİ™\˜][ÛÈİ]Kœ›Ú™Xİ˜]Y[×ÜÛİ\˜ÙHHˆÈİ]Kœ›Ú™Xİ˜]Y[×Ù]HHˆÈİ]Kœ›Ú™Xİ˜]Y[×ÛZ[YHHˆÈİ]Kœ›Ú™Xİ˜]Y[×Ù\˜][ÛˆHÈİ]Kœ›Ú™Xİ˜]Y[×Üİ\HÈİ]Kœ›Ú™Xİ™\˜][ÛˆHÌÈ\]S^Y\‘\˜][ÛŠ™]š[İ\ÊNÈ]XÚ]Y[Ê
+NÈİ]K™\HHYNÈ™[™\[
+
+NÈÚİÕØ\İ
+°à›H[šønæ[™È8nçZHÚX[ˆÚ8nçH±¬8nèİ]pèHÍŒÚpèKˆŠNÈ™]\›ÂˆBˆÛÛœİ™]š[İ\ÈHİ]Kœ›Ú™Xİ™\˜][ÛÂˆİ]Kœ›Ú™Xİ˜]Y[×Ù\˜][ÛˆH\˜][ÛÈİ]Kœ›Ú™Xİ™\˜][ÛˆHİ]Kœ›Ú™Xİ˜]Y[×Üİ\
+È\˜][ÛÈ\]S^Y\‘\˜][ÛŠ™]š[İ\ÊNÈİ]K[YHHX]›Z[Šİ]K[YKİ]Kœ›Ú™Xİ™\˜][ÛŠNÈİ]K™\HHYNÈ™[™\[
+
+NÂˆÙ]İ]\Ê]Y[È	Ù\˜][Û‹Ñš^Y
+Š_HÚpèH0­ÈšY[È	Üİ]Kœ›Ú™Xİ™\˜][Û‹Ñš^Y
+Š_HÚpèXYJNÂˆBˆ[˜İ[ÛˆØY]Y[Õ\›
+Ûİ\˜ÙK]HHˆ‹Z[YHHˆŠHÂˆYˆ
+İ]K˜]Y[Õ\›
+HT“œ™]›ÚÙSØš™XİT“
+İ]K˜]Y[Õ\›
+NÂˆİ]K˜]Y[Õ\›HˆÂˆYˆ
+]JHÂˆÛÛœİ]\ÈHZ[\œ˜^K™œ›ÛJ]ØŠ]JK
+Ú\ŠHOˆÚ\‹˜Ú\ÛÙP]
+
+JNÂˆİ]K˜]Y[Õ\›HT“˜Ü™X]SØš™XİT“
+™]È›ØŠØ]\×KÈ\NˆZ[YH˜]Y[ËÛ\YÈˆJJNÂˆH[ÙHİ]K˜]Y[Õ\›HÛİ\˜ÙNÂˆ]Y[Ô^Y\‹œÜ˜ÈHİ]K˜]Y[Õ\›ˆÂˆ]Y[Ô^Y\‹›ØY
+
+NÂˆ]Y[Ô^Y\‹›Û›ØYYY]Y]HH
+
+HOˆÙ]]Y[Ñ\˜][ÛŠ]Y[Ô^Y\‹™\˜][ÛŠNÂˆBˆ[˜İ[Ûˆ]XÚ]Y[Ê
+HÂˆ]Y[Ô^Y\‹œ]\ÙJ
+NÈ]Y[Ô^Y\‹›Û›ØYYY]Y]HH[È]Y[Ô^Y\‹œ™[[İ™P]šX]JœÜ˜ÈŠNÈ]Y[Ô^Y\‹›ØY
+
+NÂˆYˆ
+İ]K˜]Y[Õ\›œİ\ÕÚ]
+˜›ØˆŠJHT“œ™]›ÚÙSØš™XİT“
+İ]K˜]Y[Õ\›
+NÂˆİ]K˜]Y[Õ\›HˆÂˆBˆ[˜İ[ÛˆY]Y[Ñš[Jš[JHÂˆÛÛœİ™XY\ˆH™]Èš[T™XY\Š
+NÂˆ™XY\‹›Û›ØYH
+
+HOˆÂˆÚXÚÜÚ[
+
+NÈİ]Kœ›Ú™Xİ˜]Y[×ÜÛİ\˜ÙHH[X™YY‹ËÉÙš[K›˜[Y_XÈİ]Kœ›Ú™Xİ˜]Y[×Ù]HH˜\ÙMœ›ÛQ]U\›
+™XY\‹œ™\İ[
+NÈİ]Kœ›Ú™Xİ˜]Y[×ÛZ[YHHš[K\H˜]Y[ËÛ\YÈÈØY]Y[Õ\›
+İ]Kœ›Ú™Xİ˜]Y[×ÜÛİ\˜ÙKİ]Kœ›Ú™Xİ˜]Y[×Ù]Kİ]Kœ›Ú™Xİ˜]Y[×ÛZ[YJNÈÙ]İ]\Ê1$0èÈÚ8nã[ˆ	Ùš[K›˜[Y_H0­È1$X[™È1$xnãXÈ8nçZH1¬8nèÛ™Ø
+NÈ™[™\[
+
+NÂˆNÂˆ™XY\‹œ™XY\Ñ]UT“
+š[JNÂˆBˆ[˜İ[Ûˆ\ÙP]Y[Õ\›
+
+HÂˆÛÛœİÛİ\˜ÙHH	
+˜]Y[Õ\›[œ]ŠK˜[YKš[J
+NÂˆYˆ
+K×šÏÎ—×Ö×—×JÉÚK\İ
+Ûİ\˜ÙJJHÈÚİÕØ\İ
+•T“0è›H[š8n¨ÚH¸n«İ1$xn©İH¸n¬[™È‹ËÈøn­ØÈÎ‹ËÈŠNÈ™]\›ÈBˆÚXÚÜÚ[
+
+NÈİ]Kœ›Ú™Xİ˜]Y[×ÜÛİ\˜ÙHHÛİ\˜ÙNÈİ]Kœ›Ú™Xİ˜]Y[×Ù]HHˆÈİ]Kœ›Ú™Xİ˜]Y[×ÛZ[YHHˆÈØY]Y[Õ\›
+Ûİ\˜ÙJNÈ™[™\[
+
+NÂˆBˆ[˜İ[ÛˆÛX\]Y[Ê
+HÂˆÚXÚÜÚ[
+
+NÈÛÛœİ™]š[İ\ÈHİ]Kœ›Ú™Xİ™\˜][ÛÈİ]Kœ›Ú™Xİ˜]Y[×ÜÛİ\˜ÙHHˆÈİ]Kœ›Ú™Xİ˜]Y[×Ù]HHˆÈİ]Kœ›Ú™Xİ˜]Y[×ÛZ[YHHˆÈİ]Kœ›Ú™Xİ˜]Y[×Ù\˜][ÛˆHÈİ]Kœ›Ú™Xİ˜]Y[×Üİ\HÈİ]Kœ›Ú™Xİ™\˜][ÛˆHÌÈ\]S^Y\‘\˜][ÛŠ™]š[İ\ÊNÈ]XÚ]Y[Ê
+NÈ™[™\[
+
+NÈÙ]İ]\Ê±$0èÈ¸nãÈ0è›H[š‹YJNÂˆBˆ[˜İ[Ûˆ\]P]Y[Ôİ\
+
+HÂˆYˆ
+\İ]Kœ›Ú™Xİ˜]Y[×ÜÛİ\˜ÙJH™]\›ÂˆÛÛœİ˜[YHHÛ[\
+	
+˜]Y[Ôİ\[œ]ŠK˜[YKX]›X^
+ÍŒHİ]Kœ›Ú™Xİ˜]Y[×Ù\˜][ÛŠJNÈÚXÚÜÚ[
+
+NÈÛÛœİ™]š[İ\ÈHİ]Kœ›Ú™Xİ™\˜][ÛÈİ]Kœ›Ú™Xİ˜]Y[×Üİ\H˜[YNÈİ]Kœ›Ú™Xİ™\˜][ÛˆHX]›Z[ŠÍŒ˜[YH
+Èİ]Kœ›Ú™Xİ˜]Y[×Ù\˜][ÛŠNÈ\]S^Y\‘\˜][ÛŠ™]š[İ\ÊNÈİ]K[YHHX]›Z[Šİ]K[YKİ]Kœ›Ú™Xİ™\˜][ÛŠNÈÚ[™ÙY
+0à›H[š¸n«İ1$xn©İHØ]H	İ˜[YKÑš^Y
+J_HÚpèX
+NÂˆBˆ[˜İ[ÛˆÚ[™ÙP\ÜXİ
+
+HÂˆÛÛœİ˜][ÈH	
+˜\ÜXİ˜][ÔÙ[XİŠK˜[YNÈYˆ
+˜][ÈOOHİ]Kœ›Ú™Xİ˜\ÜXİÜ˜][ÊH™]\›ÂˆÛÛœİ™Y›Ü™HHØ[˜\ÔÚ^™J
+NÂˆÛÛœİÛÚYÈHİ]Kœ›Ú™Xİ˜\ÜXİÜ˜][ÈOOHNŒMˆˆÈÌLÌŒÍŒHˆÌNLŒLNÂˆÛÛœİ™]ÕÚYÈH˜][ÈOOHNŒMˆˆÈÌLÌŒÍŒHˆÌNLŒLNÂˆÛÛœİ]X[]HHX]›X^
+ÛÚYËš[™^ÙŠ[X™\Šİ]Kœ›Ú™Xİ›İ]]İÚY
+JJNÂˆÚXÚÜÚ[
+
+NÈİ]Kœ›Ú™Xİ˜\ÜXİÜ˜][ÈH˜][ÎÈÛÛœİY\ˆHØ[˜\ÔÚ^™J
+NÂˆİ]Kœ›Ú™Xİ›İ]]İÚYH™]ÕÚYÖÜ]X[]WH™]ÕÚYÖÌNÂˆİ]Kœ›Ú™Xİ›^Y\œË™›Ü‘XXÚ
+
+^Y\ŠHOˆÈ^Y\‹
+HY\‹ÚYÈ™Y›Ü™KÚYÈ^Y\‹H
+HY\‹šZYÚÈ™Y›Ü™KšZYÚÈJNÂˆÚ[™ÙY
+1$0èÈ1$xnåZHÚ[™È	Ü˜][ßX
+NÂˆBˆ[˜İ[Ûˆ\]Q\˜][ÛŠ
+HÂˆYˆ
+İ]Kœ›Ú™Xİ˜]Y[×ÜÛİ\˜ÙJH™]\›ÂˆÛÛœİ˜[YHHÛ[\
+	
+™\˜][Û’[œ]ŠK˜[YKŒKÍŒ
+NÈYˆ
+X]˜XœÊ˜[YHHİ]Kœ›Ú™Xİ™\˜][ÛŠHŒJH™]\›ÂˆÚXÚÜÚ[
+
+NÈÛÛœİ™]š[İ\ÈHİ]Kœ›Ú™Xİ™\˜][ÛÈİ]Kœ›Ú™Xİ™\˜][ÛˆH˜[YNÈ\]S^Y\‘\˜][ÛŠ™]š[İ\ÊNÂˆİ]K[YHHX]›Z[Šİ]K[YK˜[YJNÈÚ[™ÙY
+1$0èÈ1$xn­İ8nçZH1¬8nèÛ™È	İ˜[YKÑš^Y
+J_HÚpèX
+NÂˆBˆ[˜İ[Ûˆ\]T›Ú™XİÙ][™ÊÙ^K˜[YKY\ÜØYÙJHÂˆYˆ
+İ]Kœ›Ú™XİÚÙ^WHOOH˜[YJH™]\›ÂˆÚXÚÜÚ[
+
+NÈİ]Kœ›Ú™XİÚÙ^WHH˜[YNÈÚ[™ÙY
+Y\ÜØYÙJNÂˆBˆ[˜İ[ÛˆÙ]Ø[Y\˜JÙ^K˜[YJHÈYˆ
+İ]Kœ›Ú™XİÚÙ^WHOOH˜[YJH™]\›ÈÚXÚÜÚ[
+
+NÈİ]Kœ›Ú™XİÚÙ^WHH˜[YNÈÚ[™ÙY
+±$0èÈøn«\š8n«]pè^H]X^HŠNÈBˆ[˜İ[ÛˆİÛ›ØY›Ú™Xİ
+
+HÂˆÛÛœİ›ØˆH™]È›ØŠÒ”ÓÓ‹œİš[™ÚYJÈ‹‹œİ]Kœ›Ú™Xİ›Ü›X]ˆœ\\‹Xİ]\İY[È‹™\œÚ[ÛˆˆK[ŠWKÈ\Nˆ˜\XØ][Û‹ÚœÛÛˆˆJNÂˆÛÛœİ\›HT“˜Ü™X]SØš™XİT“
+›ØŠNÈÛÛœİ[˜ÚÜˆHØİ[Y[˜Ü™X]Q[[Y[
+˜HŠNÈ[˜ÚÜ‹š™YˆH\›È[˜ÚÜ‹™İÛ›ØYH	ÜØY™Qš[[˜[YJİ]Kœ›Ú™Xİ]Kœ\\‹Xİ]\›Ú™XİŠ_Kœİ]È[˜ÚÜ‹˜ÛXÚÊ
+NÈT“œ™]›ÚÙSØš™XİT“
+\›
+NÈİ]K™\HH˜[ÙNÈ™[™\[
+
+NÈÙ]İ]\Ê±$0èÈ8n¨ÚH8nìH0è[ˆœİ]‹YJNÂˆBˆ[˜İ[Ûˆİ\ÜY™XÛÜ™[™Õ\J
+HÂˆYˆ
+]Ú[™İË“YYXT™XÛÜ™\ŠH™]\›ˆˆÂˆÛÛœİİ\ÜÈH
+\JHOˆ\[ÙˆYYXT™XÛÜ™\‹š\Õ\Tİ\ÜYOOH™[˜İ[ÛˆˆÈYYXT™XÛÜ™\‹š\Õ\Tİ\ÜY
+\JHˆ\HOOHšY[ËİÙX›HÂˆ™]\›ˆÈšY[ËÛ\ØÛÙXÜÏX]˜ÌK‘LQK\KŒˆ‹šY[ËÛ\‹šY[ËİÙX›NØÛÙXÜÏ]œKÜ\È‹šY[ËİÙX›NØÛÙXÜÏ]œÜ\È‹šY[ËİÙX›H—Bˆ™š[™
+İ\ÜÊHˆÂˆBˆ[˜İ[ÛˆØ[˜Ù[šY[Ñ^Ü
+
+HÂˆİ]K˜Ø[˜Ù[^ÜHYNÂˆYˆ
+İ]K™^Ü™XÛÜ™\ˆ	‰ˆİ]K™^Ü™XÛÜ™\‹œİ]HOOHš[˜Xİ]™HŠHİ]K™^Ü™XÛÜ™\‹œİÜ
+
+NÂˆBˆ\Ş[˜È[˜İ[Ûˆ^ÜšY[Ê
+HÂˆYˆ
+İ]K™^Ü[™ÊHÈØ[˜Ù[šY[Ñ^Ü
+
+NÈ™]\›ÈBˆÛÛœİZ[YU\HHİ\ÜY™XÛÜ™[™Õ\J
+NÂˆYˆ
+[Z[YU\HYØİ[Y[˜Ü™X]Q[[Y[
+˜Ø[˜\ÈŠK˜Ø\\™Tİ™X[JHÈÚİÕØ\İ
+•°ëš^xnáİ°èHÚ1¬H8nåÈ¸nèÈxn©]šY[Ëˆ0èŞHxnçÈ¸n¬[™ÈÚ›ÛYKYÙHøn­ØÈØY˜\šHxnæÚKˆŠNÈ™]\›ÈBˆİ]K™^Ü[™ÈHYNÈİ]K˜Ø[˜Ù[^ÜH˜[ÙNÈİ]K™^Ü™XÛÜ™\ˆH[ÂˆÛÛœİØ]™Y[YHHİ]K[YNÈÛÛœİÚ[šÜÈH×NÈ]İ™X[HH[È]]Y[Ôİ™X[HH[È]^ÜØ[˜\ÈH[È]^Ü\œ›ÜˆH[Âˆİ]Kœ^Z[™ÈH˜[ÙNÈ]Y[Ô^Y\‹œ]\ÙJ
+NÈ]Y[Ô^Y\‹˜İ\œ™[[YHHÈİ]K[YHHÈ™[™\[
+
+NÈÙ]İ]\Ê±$[™ÈÚxnª[ˆ¸nâÈšY[ø )ˆŠNÂˆHÂˆ]ØZ]›ÛZ\ÙK˜[
+İ]Kœ›Ú™Xİ›^Y\œË›X\
+\Ş[˜È
+^Y\ŠHOˆÂˆYˆ
+[^Y\‹š[XYÙJH™]\›Âˆ™[Y[X™\’[XYÙJ^Y\ŠNÈÛÛœİ[XYÙHHİ]Kš[XYÙPØXÚK™Ù]
+^Y\’[XYÙTÛİ\˜ÙJ^Y\ŠJNÂˆYˆ
+[XYÙOË™XÛÙJH]ØZ][XYÙK™XÛÙJ
+K˜Ø]Ú
+
+
+HOˆßJNÂˆJJNÂˆYˆ
+İ]K˜Ø[˜Ù[^Ü
+H™]\›ÂˆÛÛœİÚ^™HHØ[˜\ÔÚ^™J
+NÈ^ÜØ[˜\ÈHØİ[Y[˜Ü™X]Q[[Y[
+˜Ø[˜\ÈŠNÈ^ÜØ[˜\ËÚYHİ]Kœ›Ú™Xİ›İ]]İÚYÈ^ÜØ[˜\ËšZYÚHİ]]ZYÚ
+
+NÂˆ™[™\Ø[˜\Ê^ÜØ[˜\Ë˜[ÙJNÈİ™X[HH^ÜØ[˜\Ë˜Ø\\™Tİ™X[Jİ]Kœ›Ú™Xİ™œÊNÂˆYˆ
+İ]Kœ›Ú™Xİ˜]Y[×ÜÛİ\˜ÙJHÂˆÛÛœİØ\\™HH]Y[Ô^Y\‹˜Ø\\™Tİ™X[H]Y[Ô^Y\‹›[ŞØ\\™Tİ™X[NÂˆYˆ
+Ø\\™JHÂˆ]Y[Ôİ™X[HHØ\\™K˜Ø[
+]Y[Ô^Y\ŠNÂˆ]Y[Ôİ™X[K™Ù]]Y[Õ˜XÚÜÊ
+K™›Ü‘XXÚ
+
+˜XÚÊHOˆİ™X[K˜Y˜XÚÊ˜XÚÊJNÂˆ]Y[Ô^Y\‹œ]\ÙJ
+NÈ]Y[Ô^Y\‹˜İ\œ™[[YHHÂˆHÈ]Y[Ô^Y\‹›]]YHYNÈ]ØZ]]Y[Ô^Y\‹œ^J
+NÈ]Y[Ô^Y\‹œ]\ÙJ
+NÈ]Y[Ô^Y\‹›]]YH˜[ÙNÈ]Y[Ô^Y\‹˜İ\œ™[[YHHÈBˆØ]Ú
+ÊHÈ]Y[Ô^Y\‹›]]YH˜[ÙNÈÚİÕØ\İ
+°à›H[šğìÈ8nàÈÚ0í™È1$q¬8nèØÈ0ê\H¸nçÚH°ëš^xnáİøn­ØÈ™İxnäÛˆT“ˆŠNÈBˆH[ÙHÚİÕØ\İ
+•°ëš^xnáİÚ0í™ÈÚÈH0è›H[šÈšY[Èøn¯HÚ8nâHğìÈ0ëšˆŠNÂˆBˆÛÛœİ™XÛÜ™\ˆH™]ÈYYXT™XÛÜ™\Šİ™X[KÈZ[YU\KšY[Ğš]Ô\”ÙXÛÛ™ˆİ]Kœ›Ú™Xİ›İ]]İÚYHNLŒÈÌÌˆÌÌ]Y[Ğš]Ô\”ÙXÛÛ™ˆNL—ÌJNÈİ]K™^Ü™XÛÜ™\ˆH™XÛÜ™\Âˆ™XÛÜ™\‹›Û™]X]˜Z[X›HH
+]™[
+HOˆÈYˆ
+]™[™]H	‰ˆ]™[™]KœÚ^™JHÚ[šÜËœ\Ú
+]™[™]JNÈNÂˆ™XÛÜ™\‹›Û™\œ›ÜˆH
+]™[
+HOˆÈ^Ü\œ›ÜˆH]™[™\œ›Üˆ™]È\œ›ÜŠ“8nåÚHÚHpèÈ0ìØHšY[ËˆŠNÈNÂˆÛÛœİ™XÛÜ™[™ÈH™]È›ÛZ\ÙJ
+™\ÛÛ™JHOˆÈ™XÛÜ™\‹›ÛœİÜH™\ÛÛ™NÈJNÂˆ™XÛÜ™\‹œİ\
+L
+NÂˆ]™]š[İ\ÈH\™›Ü›X[˜ÙK››İÊ
+NÈ]]Y[Ôİ\YH˜[ÙNÈ]\İİ]\ÈHÂˆÛÛœİ™[™\‘œ˜[YHH
+›İÊHOˆÂˆYˆ
+İ]K˜Ø[˜Ù[^Ü
+HÈYˆ
+™XÛÜ™\‹œİ]HOOHš[˜Xİ]™HŠH™XÛÜ™\‹œİÜ
+
+NÈ™]\›ÈBˆÛÛœİ[HHX]›X^
+
+›İÈH™]š[İ\ÊHÈL
+NÈ™]š[İ\ÈH›İÎÂˆİ]K[YHHX]›Z[Šİ]Kœ›Ú™Xİ™\˜][Û‹İ]K[YH
+È[JNÂˆ™[™\Ø[˜\Ê^ÜØ[˜\Ëİ]K[YK˜[ÙJNÈ™[™\Ø[˜\Ê
+NÂˆ	
+[Y[[™T˜[™ÙHŠK˜[YHHİ]K[YNÈ	
+[YSX™[ŠK^ÛÛ[H	Ù›Ü›X][YJİ]K[YJ_HÈ	Ù›Ü›X][YJİ]Kœ›Ú™Xİ™\˜][ÛŠ_XÂˆYˆ
+İ]Kœ›Ú™Xİ˜]Y[×ÜÛİ\˜ÙH	‰ˆ]Y[Ôİ™X[H	‰ˆX]Y[Ôİ\Y	‰ˆİ]K[YHHİ]Kœ›Ú™Xİ˜]Y[×Üİ\
+HÂˆ]Y[Ôİ\YHYNÈ]Y[Ô^Y\‹˜İ\œ™[[YHHÈ]Y[Ô^Y\‹œ^J
+K˜Ø]Ú
+
+
+HOˆÚİÕØ\İ
+’Ú0í™È0è]1$q¬8nèØÈ0è›H[š›Û™ÈšY[Èxn©]ˆŠJNÂˆBˆYˆ
+›İÈH\İİ]\ÈˆL
+HÈÙ]İ]\Ê1$[™Èxn©]šY[È0­È	ÓX]œ›İ[™
+İ]K[YHÈİ]Kœ›Ú™Xİ™\˜][Ûˆ
+ˆL
+_IX
+NÈ\İİ]\ÈH›İÎÈBˆYˆ
+İ]K[YHHİ]Kœ›Ú™Xİ™\˜][ÛŠHÈYˆ
+™XÛÜ™\‹œİ]HOOHš[˜Xİ]™HŠH™XÛÜ™\‹œİÜ
+
+NÈ™]\›ÈBˆİ]K™^Üœ˜[YHH™\]Y\İ[š[X][Û‘œ˜[YJ™[™\‘œ˜[YJNÂˆNÂˆİ]K™^Üœ˜[YHH™\]Y\İ[š[X][Û‘œ˜[YJ™[™\‘œ˜[YJNÂˆ]ØZ]™XÛÜ™[™ÎÂˆYˆ
+^Ü\œ›ÜŠH›İÈ^Ü\œ›ÜÂˆYˆ
+\İ]K˜Ø[˜Ù[^Ü	‰ˆÚ[šÜË›[™İ
+HÂˆÛÛœİ›ØˆH™]È›ØŠÚ[šÜËÈ\Nˆ™XÛÜ™\‹›Z[YU\HZ[YU\HJNÂˆÛÛœİ^[œÚ[ÛˆH
+™XÛÜ™\‹›Z[YU\HZ[YU\JKš[˜ÛY\Ê›\ŠHÈ›\ˆˆÙX›HÂˆÛÛœİØY™S˜[YHHØY™Qš[[˜[YJİ]Kœ›Ú™Xİ]Kœ\\‹Xİ]]šY[ÈŠNÂˆÛÛœİ\›HT“˜Ü™X]SØš™XİT“
+›ØŠNÈÛÛœİ[˜ÚÜˆHØİ[Y[˜Ü™X]Q[[Y[
+˜HŠNÈ[˜ÚÜ‹š™YˆH\›È[˜ÚÜ‹™İÛ›ØYH	ÜØY™S˜[Y_K‰Ù^[œÚ[ÛŸXÈ[˜ÚÜ‹˜ÛXÚÊ
+NÈÙ][Y[İ]
+
+
+HOˆT“œ™]›ÚÙSØš™XİT“
+\›
+KL
+NÂˆÙ]İ]\Ê1$0èÈxn©]	Ù^[œÚ[Û‹Õ\\Ø\ÙJ
+_H0­È	Ê›Ø‹œÚ^™HÈLÈL
+KÑš^Y
+J_HP˜YJNÂˆH[ÙHYˆ
+İ]K˜Ø[˜Ù[^Ü
+HÙ]İ]\Ê±$0èÈ8néŞHxn©]šY[È‹YJNÂˆ[ÙH›İÈ™]È\œ›ÜŠ’Ú0í™È8n¨[È1$q¬8nèØÈ8náÜšY[ËˆŠNÂˆHØ]Ú
+\œ›ÜŠHÂˆÚİÕØ\İ
+\œ›Ü‹›Y\ÜØYÙH’Ú0í™Èxn©]1$q¬8nèØÈšY[ÈŠNÈÙ]İ]\Ê–xn©]šY[È8n©]¸n¨ZH‹YJNÂˆHš[˜[HÂˆYˆ
+İ]K™^Üœ˜[YJHØ[˜Ù[[š[X][Û‘œ˜[YJİ]K™^Üœ˜[YJNÂˆYˆ
+]Y[Ôİ™X[JH]Y[Ôİ™X[K™Ù]˜XÚÜÊ
+K™›Ü‘XXÚ
+
+˜XÚÊHOˆ˜XÚËœİÜ
+
+JNÂˆYˆ
+İ™X[JHİ™X[K™Ù]˜XÚÜÊ
+K™›Ü‘XXÚ
+
+˜XÚÊHOˆ˜XÚËœİÜ
+
+JNÂˆ]Y[Ô^Y\‹œ]\ÙJ
+NÈ]Y[Ô^Y\‹›]]YH˜[ÙNÈİ]K™^Ü™XÛÜ™\ˆH[Èİ]K™^Ü[™ÈH˜[ÙNÈİ]Kœ^Z[™ÈH˜[ÙNÈİ]K[YHHX]›Z[ŠØ]™Y[YKİ]Kœ›Ú™Xİ™\˜][ÛŠNÂˆ™[™\[
+
+NÈYˆ
+İ]K˜Ø[˜Ù[^Ü
+HÙ]İ]\Ê±$0èÈ8néŞHxn©]šY[È‹YJNÂˆBˆBˆ[˜İ[Ûˆ›Ü›X[^™S^Y\Š˜]ÊHÈ™]\›ˆÈ‹‹˜˜\ÙS^Y\Š˜]ÏË›˜[YH“8næÜÚxn©^HŠK‹‹Š˜]ÈßJHNÈBˆ[˜İ[Ûˆ˜[Y]T›Ú™Xİ
+]JHÂˆYˆ
+Y]H]K™›Ü›X]OOHœ\\‹Xİ]\İY[ÈˆVÌK—Kš[˜ÛY\Ê]K™\œÚ[ÛŠJH›İÈ™]È\œ›ÜŠ‘š[HÚ0í™È8n¨ÚH8nìH0è[ˆ\\ˆİ]İY[Èpê›ˆ¸n¨ÛˆHøn­ØÈ‹ˆŠNÂˆYˆ
+P\œ˜^Kš\Ğ\œ˜^J]K›^Y\œÊH]K›^Y\œË›[™İˆML
+H›İÈ™]È\œ›ÜŠ‘8nìH0è[ˆğìÈ8näZH1$XHML8næÜˆŠNÂˆÛÛœİ\ÜXİH]K˜\ÜXİÜ˜][ÈŒMHÂˆYˆ
+VÈŒMH‹NŒMˆ—Kš[˜ÛY\Ê\ÜXİ
+JH›İÈ™]È\œ›ÜŠ•8nâH8náÈÚ[™È0ëš›Û™È8nìH0è[ˆÚ0í™È8nèÜ8náËˆŠNÂˆÛÛœİ›Ú™XİHÈ‹‹›™]Ô›Ú™Xİ
+\ÜXİ
+K‹‹™]K\ÜXİÜ˜][Îˆ\ÜXİNÂˆYˆ
+\[Ùˆ›Ú™Xİ™\˜][ÛˆOOH›[X™\ˆˆS[X™\‹š\Ñš[š]J›Ú™Xİ™\˜][ÛŠH›Ú™Xİ™\˜][ÛˆŒH›Ú™Xİ™\˜][ÛˆˆÍŒ
+H›İÈ™]È\œ›ÜŠ•8nçZH1¬8nèÛ™È8nìH0è[ˆ8n¨ÚH8nêÈH1$xn¯ÛˆÍŒÚpèKˆŠNÂˆÛÛœİÚYÈH\ÜXİOOHNŒMˆˆÈÌLÌŒÍŒHˆÌNLŒLNÂˆYˆ
+]ÚYËš[˜ÛY\Ê›Ú™Xİ›İ]]İÚY
+HVÌKÌŒKš[˜ÛY\Ê›Ú™Xİ™œÊJH›İÈ™]È\œ›ÜŠ±$8nâÛš8n¨[™Èxn©]ønéØH8nìH0è[ˆÚ0í™È8nèÜ8náËˆŠNÂˆYˆ
+\[Ùˆ›Ú™Xİ]HOOHœİš[™Èˆ›Ú™Xİ]K›[™İˆŒ
+H›İÈ™]È\œ›ÜŠ•0ê›ˆ8nìH0è[ˆÚ0í™È8nèÜ8náËˆŠNÂˆYˆ
+\[Ùˆ›Ú™Xİ˜]Y[×Ù]HOOHœİš[™Èˆ	‰ˆ›Ú™Xİ˜]Y[×Ù]K›[™İˆLŒÌÌ
+H›İÈ™]È\œ›ÜŠ‘8nëÈxnáİH0è›H[šš0î›™È±¬8nèİ]pèHÚxnæÚH8n¨[‹ˆŠNÂˆYˆ
+\[Ùˆ›Ú™Xİ˜]Y[×ÜÛİ\˜ÙHOOHœİš[™Èˆ	‰ˆ›Ú™Xİ˜]Y[×ÜÛİ\˜ÙKœİ\ÕÚ]
+™[X™YY‹ËÈŠH	‰ˆ\›Ú™Xİ˜]Y[×Ù]JH›İÈ™]È\œ›ÜŠ‘8nëÈxnáİH0è›H[šš0î›™ÈÚ0í™ÈğìÈ›Û™È8nìH0è[‹ˆŠNÂˆÛÛœİ^Y\œÈH]K›^Y\œË›X\
+
+˜]ÊHOˆÂˆYˆ
+\˜]È\[Ùˆ˜]ÈOOH›Øš™Xİˆ\[Ùˆ˜]Ëš[XYÙHOOHœİš[™Èˆ˜]Ëš[XYÙK›[™İˆÌÌÌ
+H›İÈ™]È\œ›ÜŠ‘8nëÈxnáİH8næÜ8n¨ÛšÚ0í™È8nèÜ8náÈøn­ØÈ]pèH8næÛ‹ˆŠNÂˆÛÛœİ^Y\ˆH›Ü›X[^™S^Y\Š˜]ÊNÂˆ›Üˆ
+ÛÛœİÙ^HÙˆÈ‹H‹ÚY‹šZYÚ‹œ›İ][Ûˆ‹›ÜXÚ]H‹˜[\]YH‹œ\š[Ù‹œİ\‹™[™‹™\—JHÂˆYˆ
+\[Ùˆ^Y\–ÚÙ^WHOOH›[X™\ˆˆS[X™\‹š\Ñš[š]J^Y\–ÚÙ^WJJH›İÈ™]È\œ›ÜŠ0í™ÈønäH8næÜÚ0í™È8nèÜ8náÎˆ	ÚÙ^_K˜
+NÂˆBˆYˆ
+^Y\‹ÚYH^Y\‹šZYÚH^Y\‹œİ\ˆ^Y\‹™[™^Y\‹œİ\^Y\‹™[™ˆÍŒ
+H›İÈ™]È\œ›ÜŠ•8nçZHÚX[ˆøn­ØÈğëXÚ1¬8næØÈ8næÜÚ0í™È8nèÜ8náËˆŠNÂˆ™]\›ˆ^Y\ÂˆJNÂˆ™]\›ˆÈ‹‹œ›Ú™Xİ^Y\œÈNÂˆBˆ[˜İ[ÛˆÜ[”›Ú™Xİš[Jš[JHÂˆYˆ
+š[KœÚ^™HˆLÌÌ
+HÈÙ]İ]\ÊÚ0í™ÈxnçÈ1$q¬8nèØÈ	Ùš[K›˜[Y_Nˆ8nìH0è[ˆ±¬8nèİ]pèHÚxnæÚH8n¨[ˆLP‹˜YJNÈ™]\›ÈBˆYˆ
+İ]K™\H	‰ˆ]Ú[™İË˜ÛÛ™š\›J‘8nìH0è[ˆÚ1¬H1¬KˆxnçÈ8náÜÚ0èXÏÈŠJH™]\›ÂˆÛÛœİ™XY\ˆH™]Èš[T™XY\Š
+NÂˆ™XY\‹›Û›ØYH
+
+HOˆÂˆHÂˆÛÛœİ^Hİš[™Ê™XY\‹œ™\İ[ˆŠKœ™\XÙJ×—Q‘Q‘‹ËˆŠNÂˆÛÛœİ]HH˜[Y]T›Ú™Xİ
+”ÓÓ‹œ\œÙJ^
+JNÂˆİ]Kœ›Ú™XİH]NÈİ]KœÙ[XİYYH]K›^Y\œË˜]
+LJOËšYˆÈİ]K[YHHÈİ]K[™ÈH×NÈİ]Kœ™YÈH×NÈİ]K™\HH˜[ÙNÂˆYˆ
+]K˜]Y[×ÜÛİ\˜ÙJHØY]Y[Õ\›
+]K˜]Y[×ÜÛİ\˜ÙK]K˜]Y[×Ù]K]K˜]Y[×ÛZ[YJNÂˆ[ÙH]XÚ]Y[Ê
+NÂˆ™[™\[
+
+NÈÙ]İ]\Ê1$0èÈxnçÈ	Ùš[K›˜[Y_XYJNÂˆHØ]Ú
+\œ›ÜŠHÈÙ]İ]\ÊÚ0í™ÈxnçÈ1$q¬8nèØÈ	Ùš[K›˜[Y_Nˆ	Ù\œ›Ü‹›Y\ÜØYÙH8náÜ8nìH0è[ˆÚ0í™È8nèÜ8náÈŸXYJNÈBˆNÂˆ™XY\‹›Û™\œ›ÜˆH
+
+HOˆÙ]İ]\ÊÚ0í™È1$xnãXÈ1$q¬8nèØÈ8náÜ	Ùš[K›˜[Y_Kˆ0èŞHÚ8nã[ˆ8n¨ZH8náÜ°è8nëHxnçÈ8n¨ZK˜YJNÂˆ™XY\‹œ™XY\Õ^
+š[JNÂˆBˆ[˜İ[ÛˆÜ™X]S™]Ô›Ú™Xİ
+
+HÂˆYˆ
+İ]K™\H	‰ˆ]Ú[™İË˜ÛÛ™š\›J‘8nìH0è[ˆÚ1¬H1¬Kˆ8n¨[È8nìH0è[ˆxnæÚOÈŠJH™]\›ˆ˜[ÙNÂˆİ]Kœ^Z[™ÈH˜[ÙNÈ]XÚ]Y[Ê
+NÈİ]Kœ›Ú™XİH™]Ô›Ú™Xİ
+	
+˜\ÜXİ˜][ÔÙ[XİŠK˜[YJNÈİ]KœÙ[XİYYHˆÈİ]K[YHHÈİ]K[™ÈH×NÈİ]Kœ™YÈH×NÈİ]K™\HH˜[ÙNÈ™[™\[
+
+NÈÙ]İ]\Ê±$0èÈ8n¨[È8nìH0è[ˆxnæÚH‹YJNÈ™]\›ˆYNÂˆBˆ[˜İ[ÛˆÙYZÊ˜[YJHÈİ]K[YHHÛ[\
+˜[YKİ]Kœ›Ú™Xİ™\˜][ÛŠNÈ™[™\•[Y[[™J
+NÈ™[™\Ø[˜\Ê
+NÈŞ[˜Ğ]Y[Ê
+NÈBˆ[˜İ[ÛˆŞ[˜Ğ]Y[Ê
+HÂˆYˆ
+\İ]Kœ›Ú™Xİ˜]Y[×ÜÛİ\˜ÙJH™]\›ÂˆÛÛœİ™[]]™HHİ]K[YHHİ]Kœ›Ú™Xİ˜]Y[×Üİ\ÂˆYˆ
+™[]]™HH
+HÈ]Y[Ô^Y\‹œ]\ÙJ
+NÈ]Y[Ô^Y\‹˜İ\œ™[[YHHÈ™]\›ÈBˆHÈ]Y[Ô^Y\‹˜İ\œ™[[YHH™[]]™NÈHØ]Ú
+ÊHÈÊˆY]Y]HX^Hİ[™HØY[™È
+‹ÈBˆYˆ
+İ]Kœ^Z[™ÊH]Y[Ô^Y\‹œ^J
+K˜Ø]Ú
+
+
+HOˆßJNÈ[ÙH]Y[Ô^Y\‹œ]\ÙJ
+NÂˆBˆ[˜İ[Ûˆ[š[X][Û‘œ˜[YJ[Y\İ[\
+HÂˆYˆ
+\İ]Kœ^Z[™ÊH™]\›ÂˆYˆ
+\İ]K›\İœ˜[YJHİ]K›\İœ˜[YHH[Y\İ[\Âˆİ]K[YH
+ÏH
+[Y\İ[\Hİ]K›\İœ˜[YJHÈLÈİ]K›\İœ˜[YHH[Y\İ[\ÂˆYˆ
+İ]K[YHHİ]Kœ›Ú™Xİ™\˜][ÛŠHÂˆYˆ
+İ]K›ÛÜ™]šY]ÊHÈİ]K[YH	OHİ]Kœ›Ú™Xİ™\˜][ÛÈŞ[˜Ğ]Y[Ê
+NÈBˆ[ÙHÈİ]K[YHHİ]Kœ›Ú™Xİ™\˜][ÛÈİ]Kœ^Z[™ÈH˜[ÙNÈ]Y[Ô^Y\‹œ]\ÙJ
+NÈ	
+œ^P]ÛˆŠK^ÛÛ[H¸¥­ˆÈBˆBˆ™[™\•[Y[[™J
+NÈ™[™\Ø[˜\Ê
+NÂˆYˆ
+İ]Kœ^Z[™ÊH™\]Y\İ[š[X][Û‘œ˜[YJ[š[X][Û‘œ˜[YJNÂˆBˆ[˜İ[ÛˆÙÙÛT^J
+HÂˆYˆ
+\İ]Kœ^Z[™È	‰ˆİ]K[YHHİ]Kœ›Ú™Xİ™\˜][ÛŠHİ]K[YHHÂˆİ]Kœ^Z[™ÈH\İ]Kœ^Z[™ÎÈ	
+œ^P]ÛˆŠK^ÛÛ[Hİ]Kœ^Z[™ÈÈ¸¡hHˆˆ¸¥­ˆÈİ]K›\İœ˜[YHHÈŞ[˜Ğ]Y[Ê
+NÂˆYˆ
+İ]Kœ^Z[™ÊH™\]Y\İ[š[X][Û‘œ˜[YJ[š[X][Û‘œ˜[YJNÂˆBˆ[˜İ[ÛˆÚ[ÔØÙ[™J]™[
+HÂˆYˆ
+\İ]KœİYÙJH™]\›ˆ[ÂˆÛÛœİ™XİHØ[˜\Ë™Ù]›İ[™[™ĞÛY[™Xİ
+
+NÈÛÛœİH]™[˜ÛY[H™Xİ›YÈÛÛœİHH]™[˜ÛY[HH™XİÜÂˆYˆ
+İ]KœİYÙKˆİ]KœİYÙK
+Èİ]KœİYÙKÚYHİ]KœİYÙKHHˆİ]KœİYÙKH
+Èİ]KœİYÙKšZYÚ
+H™]\›ˆ[Âˆ™]\›ˆÈˆ
+Hİ]KœİYÙK
+HÈİ]KœİYÙKœØØ[KNˆ
+HHİ]KœİYÙKJHÈİ]KœİYÙKœØØ[HNÂˆBˆ[˜İ[Ûˆ]\İ
+Ú[
+HÂˆYˆ
+\Ú[
+H™]\›ˆˆÂˆ›Üˆ
+][™^Hİ]Kœ›Ú™Xİ›^Y\œË›[™İHNÈ[™^HÈ[™^OHJHÂˆÛÛœİ^Y\ˆHİ]Kœ›Ú™Xİ›^Y\œÖÚ[™^NÈYˆ
+[^Y\‹š\ÚX›Hİ]K[YH^Y\‹œİ\İ]K[YHˆ^Y\‹™[™
+HÛÛ[YNÂˆÛÛœİš\İX[H[İ[Û•š\İX[
+^Y\‹İ]K[YJNÈÛÛœİ[™ÛHH]š\İX[œ›İ][Ûˆ
+ˆX]”HÈNÂˆÛÛœİHÚ[Hš\İX[ÈÛÛœİHHÚ[HHš\İX[NÂˆÛÛœİØØ[H
+ˆX]˜ÛÜÊ[™ÛJHHH
+ˆX]œÚ[Š[™ÛJNÈÛÛœİØØ[HH
+ˆX]œÚ[Š[™ÛJH
+ÈH
+ˆX]˜ÛÜÊ[™ÛJNÂˆYˆ
+X]˜XœÊØØ[
+HH^Y\‹ÚYÈˆ	‰ˆX]˜XœÊØØ[JHH^Y\‹šZYÚÈŠH™]\›ˆ^Y\‹šYÂˆBˆ™]\›ˆˆÂˆBˆ[˜İ[ÛˆÚ[\‘İÛŠ]™[
+HÂˆÛÛœİÚ[HÚ[ÔØÙ[™J]™[
+NÈÛÛœİYH]\İ
+Ú[
+NÈÙ[Xİ^Y\ŠY
+NÈØ[˜\Ë™›Øİ\Ê
+NÂˆYˆ
+ZY
+H™]\›ÂˆÛÛœİ^Y\ˆHÙ[XİY^Y\Š
+NÈYˆ
+[^Y\ˆ^Y\‹œÜÚ][Û—ÛØÚÙY
+H™]\›Âˆİ]K™˜YÈHÈˆÚ[NˆÚ[KÛ˜\ÚİˆÛÛ™Jİ]Kœ›Ú™Xİ
+HNÈØ[˜\ËœÙ]Ú[\Ø\\™J]™[œÚ[\’Y
+NÂˆBˆ[˜İ[ÛˆÚ[\“[İ™J]™[
+HÂˆYˆ
+\İ]K™˜YÊH™]\›ÈÛÛœİÚ[HÚ[ÔØÙ[™J]™[
+NÈYˆ
+\Ú[
+H™]\›ÂˆÛÛœİ^Y\ˆHÙ[XİY^Y\Š
+NÈYˆ
+[^Y\ŠH™]\›Âˆ^Y\‹HÛ[\
+^Y\‹
+ÈÚ[Hİ]K™˜YËLÌŒ
+NÈ^Y\‹HHÛ[\
+^Y\‹H
+ÈÚ[HHİ]K™˜YËKLÌŒ
+NÈİ]K™˜YËHÚ[Èİ]K™˜YËHHÚ[NÈİ]Kœ›Ú™Xİ›^Y\œÖÜİ]Kœ›Ú™Xİ›^Y\œËš[™^ÙŠ^Y\ŠWHH^Y\Èİ]K™\HHYNÈ™[™\’[œÜXİÜŠ
+NÈ™[™\Ø[˜\Ê
+NÈ™[™\“^Y\œÊ
+NÂˆBˆ[˜İ[ÛˆÚ[\•\
+
+HÂˆYˆ
+\İ]K™˜YÊH™]\›Èİ]K[™Ëœ\Ú
+İ]K™˜YËœÛ˜\Úİ
+NÈİ]Kœ™YÈH×NÈİ]K™˜YÈH[È™[™\[
+
+NÈÙ]İ]\Ê±$0èÈHÚ^xnàÛˆ8næÜ0­ÈÚ1¬H1¬H‹YJNÂˆBˆ[˜İ[Ûˆ[™Ê
+HÈYˆ
+\İ]K[™Ë›[™İ
+H™]\›Èİ]Kœ™YËœ\Ú
+ÛÛ™Jİ]Kœ›Ú™Xİ
+JNÈİ]Kœ›Ú™XİHİ]K[™ËœÜ
+
+NÈİ]KœÙ[XİYYHİ]Kœ›Ú™Xİ›^Y\œËœÛÛYJ
+
+HOˆšYOOHİ]KœÙ[XİYY
+HÈİ]KœÙ[XİYYˆİ]Kœ›Ú™Xİ›^Y\œË˜]
+LJOËšYˆÈ™[™\[
+
+NÈÙ]İ]\Ê±$0èÈğèˆ0èXÈ‹YJNÈBˆ[˜İ[Ûˆ™YÊ
+HÈYˆ
+\İ]Kœ™YË›[™İ
+H™]\›Èİ]K[™Ëœ\Ú
+ÛÛ™Jİ]Kœ›Ú™Xİ
+JNÈİ]Kœ›Ú™XİHİ]Kœ™YËœÜ
+
+NÈ™[™\[
+
+NÈÙ]İ]\Ê±$0èÈ0èH8n¨ZH‹YJNÈBˆ[˜İ[ÛˆİÚ]ÚXŠXŠHÂˆØİ[Y[œ]Y\TÙ[XİÜ[
+‹X‹X]ÛˆŠK™›Ü‘XXÚ
+
+]ÛŠHOˆ]Û‹˜Û\ÜÓ\İÙÙÛJ˜Xİ]™H‹]Û‹™]\Ù]XˆOOHXŠJNÂˆØİ[Y[œ]Y\TÙ[XİÜ[
+‹X‹\YÙHŠK™›Ü‘XXÚ
+
+YÙJHOˆYÙK˜Û\ÜÓ\İÙÙÛJ˜Xİ]™H‹YÙK™]\Ù]œYÙHOOHXŠJNÂˆBˆ[˜İ[ÛˆİÚ]ÚÛÜšÜÜXÙT[™[
+[™[
+HÂˆØİ[Y[œ]Y\TÙ[XİÜ[
+‹›Y]XˆŠK™›Ü‘XXÚ
+
+]ÛŠHOˆÂˆÛÛœİXİ]™HH]Û‹™]\Ù]›YXˆOOH[™[Âˆ]Û‹˜Û\ÜÓ\İÙÙÛJ˜Xİ]™H‹Xİ]™JNÈ]Û‹œÙ]]šX]J˜\šXK\Ù[XİY‹İš[™ÊXİ]™JJNÂˆJNÂˆØİ[Y[œ]Y\TÙ[XİÜ[
+‹›Y\YÙHŠK™›Ü‘XXÚ
+
+YÙJHOˆÂˆÛÛœİXİ]™HHYÙKšYOOH
+[™[OOH›Xœ˜\HˆÈ›YXœ˜\TYÙHˆˆ›Y^Y\œÔYÙHŠNÂˆYÙK˜Û\ÜÓ\İÙÙÛJ˜Xİ]™H‹Xİ]™JNÈYÙKšY[ˆHXXİ]™NÂˆJNÂˆBˆ[˜İ[ÛˆÙ]\Y™™XİÜ›İ\Ê
+HÂˆØİ[Y[œ]Y\TÙ[XİÜ[
+‹™Y™™Xİ\ÙXİ[ÛˆŠK™›Ü‘XXÚ
+
+ÙXİ[ÛŠHOˆÂˆÛÛœİXY[™ÈHÙXİ[Û‹œ]Y\TÙ[XİÜŠšÈŠNÈYˆ
+ZXY[™ÈXY[™Ë™]\Ù]˜›İ[™
+H™]\›ÂˆXY[™Ë™]\Ù]˜›İ[™HŒHÈXY[™ËX’[™^HÈXY[™ËœÙ]]šX]Jœ›ÛH‹˜]ÛˆŠNÈXY[™ËœÙ]]šX]J˜\šXKY^[™Y‹™˜[ÙHŠNÈÙXİ[Û‹˜Û\ÜÓ\İ˜Y
+˜ÛÛ\ÙYŠNÂˆÛÛœİÙÙÛHH
+
+HOˆÈÛÛœİ^[™YHÙXİ[Û‹˜Û\ÜÓ\İÙÙÛJ˜ÛÛ\ÙYŠHOOH˜[ÙNÈXY[™ËœÙ]]šX]J˜\šXKY^[™Y‹İš[™Ê^[™Y
+JNÈNÂˆXY[™Ë˜Y]™[\İ[™\Š˜ÛXÚÈ‹ÙÙÛJNÈXY[™Ë˜Y]™[\İ[™\ŠšÙ^YİÛˆ‹
+]™[
+HOˆÈYˆ
+]™[šÙ^HOOH‘[\ˆˆ]™[šÙ^HOOHˆŠHÈ]™[œ™]™[Y˜][
+
+NÈÙÙÛJ
+NÈHJNÂˆJNÂˆBˆ[˜İ[ÛˆÙ]\[İ[Û“Ü[ÛœÊ
+HÈ[İ[Û“Ü[ÛœË™›Ü‘XXÚ
+
+ÛX™[˜[YWJHOˆÈÛÛœİÜ[ÛˆHØİ[Y[˜Ü™X]Q[[Y[
+›Ü[ÛˆŠNÈÜ[Û‹^ÛÛ[HX™[ÈÜ[Û‹˜[YHH˜[YNÈ	
+›[İ[Û”Ù[XİŠK˜\[™Ú[
+Ü[ÛŠNÈJNÈBˆ[˜İ[ÛˆÙ]\]™[Ê
+HÂˆÙ]\[İ[Û“Ü[ÛœÊ
+NÂˆÙ]\Y™™XİÜ›İ\Ê
+NÂˆ	
+œØ[\TØÙ[™P]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹Ü[”Ø[\TØÙ[™JNÈ	
+›™]Ô›Ú™Xİ]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹Ü™X]S™]Ô›Ú™Xİ
+NÈ	
+›Ü[”›Ú™Xİ]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹
+
+HOˆ	
+œ›Ú™Xİš[R[œ]ŠK˜ÛXÚÊ
+JNÈ	
+œØ]™T›Ú™Xİ]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹İÛ›ØY›Ú™Xİ
+NÈ	
+™^ÜšY[Ğ]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹^ÜšY[ÊNÂˆ	
+›Xœ˜\P[š[X]Y]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹
+
+HOˆÜ[”Ø[\TØÙ[™JŒMHŠJNÈ	
+›Xœ˜\TÜ˜Z]]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹
+
+HOˆÜ[”Ø[\TØÙ[™JNŒMˆŠJNÈ	
+›Xœ˜\SÜšYÚ[˜[]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹Ü[“ÜšYÚ[˜[ØÙ[™JNÈ	
+›Xœ˜\P›[šĞ]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹
+
+HOˆÈYˆ
+Ü™X]S™]Ô›Ú™Xİ
+
+JHİÚ]ÚÛÜšÜÜXÙT[™[
+›^Y\œÈŠNÈJNÂˆ	
+›Xœ˜\R[]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹
+
+HOˆÚİÕØ\İ
+İ›
+Óˆ8nìH0è[ˆxnæÚH0­Èİ›
+ÓÎˆxnçÈ0­Èİ›
+ÔÎˆ1¬Hœİ]0­Èİ›
+ÑNˆxn©]šY[È0­Èİ›
+Ö‹ÖNˆğèˆ0èXËÛ0èH8n¨ZH0­Èİ›
+Ñˆš0è›ˆ8næÜ0­ÈÜXÙNˆ0è]Ù8nêÛ™ÈŠJNÂˆØİ[Y[œ]Y\TÙ[XİÜ[
+‹›Y]XˆŠK™›Ü‘XXÚ
+
+]ÛŠHOˆ]Û‹˜Y]™[\İ[™\Š˜ÛXÚÈ‹
+
+HOˆİÚ]ÚÛÜšÜÜXÙT[™[
+]Û‹™]\Ù]›YXŠJJNÂˆ	
+œ›Ú™Xİš[R[œ]ŠK˜Y]™[\İ[™\Š˜Ú[™ÙH‹
+]™[
+HOˆÈYˆ
+]™[\™Ù]™š[\ÖÌJHÜ[”›Ú™Xİš[J]™[\™Ù]™š[\ÖÌJNÈ]™[\™Ù]˜[YHHˆÈJNÂˆ	
+š[XYÙQš[R[œ]ŠK˜Y]™[\İ[™\Š˜Ú[™ÙH‹
+]™[
+HOˆÈË‹‹™]™[\™Ù]™š[\×K™›Ü‘XXÚ
+Y[XYÙQš[JNÈ]™[\™Ù]˜[YHHˆÈJNÈ	
+˜]Y[Ñš[R[œ]ŠK˜Y]™[\İ[™\Š˜Ú[™ÙH‹
+]™[
+HOˆÈYˆ
+]™[\™Ù]™š[\ÖÌJHY]Y[Ñš[J]™[\™Ù]™š[\ÖÌJNÈ]™[\™Ù]˜[YHHˆÈJNÂˆ	
+˜ÛX\]Y[Ğ]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹ÛX\]Y[ÊNÈ	
+˜Y[\S^Y\]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹Y[\S^Y\ŠNÈ	
+™\XØ]S^Y\]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹\XØ]S^Y\ŠNÈ	
+™[]S^Y\]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹[]S^Y\ŠNÂˆ	
+›[İ™S^Y\•\]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹
+
+HOˆ[İ™S^Y\ŠJJNÈ	
+›[İ™S^Y\‘İÛ]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹
+
+HOˆ[İ™S^Y\ŠLJJNÈ	
+[™Ğ]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹[™ÊNÈ	
+œ™YĞ]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹™YÊNÂˆ	
+[Y[[™UÙÙÛP]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹
+
+HOˆÈİ]K[Y[[™Uš\ÚX›HH\İ]K[Y[[™Uš\ÚX›NÈ™[™\[
+
+NÈJNÈ	
+[Y[[™Tİ\]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹
+
+HOˆÈİ]Kœ^Z[™ÈH˜[ÙNÈ	
+œ^P]ÛˆŠK^ÛÛ[H¸¥­ˆÈÙYZÊ
+NÈJNÈ	
+œ^P]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹ÙÙÛT^JNÈ	
+[Y[[™T˜[™ÙHŠK˜Y]™[\İ[™\Šš[œ]‹
+]™[
+HOˆÙYZÊ]™[\™Ù]˜[YJJNÈ	
+›ÛÜ™]šY]Ò[œ]ŠK˜Y]™[\İ[™\Š˜Ú[™ÙH‹
+]™[
+HOˆÈİ]K›ÛÜ™]šY]ÈH]™[\™Ù]˜ÚXÚÙYÈJNÂˆ	
+˜\ÜXİ˜][ÔÙ[XİŠK˜Y]™[\İ[™\Š˜Ú[™ÙH‹Ú[™ÙP\ÜXİ
+NÈ	
+˜Ø[Y\˜TÙ[XİŠK˜Y]™[\İ[™\Š˜Ú[™ÙH‹
+]™[
+HOˆÙ]Ø[Y\˜J˜Ø[Y\˜H‹]™[\™Ù]˜[YJJNÈ	
+›ÛÛR[œ]ŠK˜Y]™[\İ[™\Š˜Ú[™ÙH‹
+]™[
+HOˆÙ]Ø[Y\˜J›ÛÛH‹Û[\
+]™[\™Ù]˜[YKÌ
+JJNÂˆ	
+œ›Ú™Xİ]R[œ]ŠK˜Y]™[\İ[™\Š˜Ú[™ÙH‹
+]™[
+HOˆ\]T›Ú™XİÙ][™Ê]H‹]™[\™Ù]˜[YKš[J
+KœÛXÙJŒ
+H‘8nìH0è[ˆÚxn©^H]H‹±$0èÈ1$xnåZH0ê›ˆ8nìH0è[ˆŠJNÂˆ	
+™\˜][Û’[œ]ŠK˜Y]™[\İ[™\Š˜Ú[™ÙH‹\]Q\˜][ÛŠNÈ	
+›İ]]ÚYÙ[XİŠK˜Y]™[\İ[™\Š˜Ú[™ÙH‹
+]™[
+HOˆ\]T›Ú™XİÙ][™Ê›İ]]İÚY‹[X™\Š]™[\™Ù]˜[YJK±$0èÈ1$xnåZH1$xnæH0è›ˆÚxn¨ÚHŠJNÈ	
+™œÔÙ[XİŠK˜Y]™[\İ[™\Š˜Ú[™ÙH‹
+]™[
+HOˆ\]T›Ú™XİÙ][™Ê™œÈ‹[X™\Š]™[\™Ù]˜[YJK±$0èÈ1$xnåZH8näXÈ1$xnæHÚ[™È0ëšŠJNÂˆ	
+˜]Y[Ôİ\[œ]ŠK˜Y]™[\İ[™\Š˜Ú[™ÙH‹\]P]Y[Ôİ\
+NÈ	
+\ÙP]Y[Õ\›]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹\ÙP]Y[Õ\›
+NÂˆ	
+›[İ[Û”Ù[XİŠK˜Y]™[\İ[™\Š˜Ú[™ÙH‹
+]™[
+HOˆÚ[™ÙS[İ[ÛŠ]™[\™Ù]˜[YJJNÈ	
+œ™\Ù][İ[Û]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹™\Ù][İ[ÛŠNÂˆš[™^Y\‘šY[
+œ][œ]‹œ]Ş‹
+˜[YJHOˆÛ[\
+˜[YKM
+JNÈš[™^Y\‘šY[
+œ]R[œ]‹œ]ŞH‹
+˜[YJHOˆÛ[\
+˜[YKM
+JNÈš[™^Y\‘šY[
+œ]™[™[œ]‹œ]Ø™[™‹
+˜[YJHOˆÛ[\
+˜[YKLÌŒÌŒ
+JNÈš[™^Y\‘šY[
+™^][œ]‹™^]Ş‹
+˜[YJHOˆÛ[\
+˜[YKM
+JNÈš[™^Y\‘šY[
+™^]R[œ]‹™^]ŞH‹
+˜[YJHOˆÛ[\
+˜[YKM
+JNÈš[™^Y\‘šY[
+šÛ[YR[œ]‹šÛİ[YH‹
+˜[YJHOˆÛ[\
+˜[YKÍŒ
+JNÈš[™^Y\‘šY[
+™\[œ]‹™\‹
+˜[YJHOˆÛ[\
+˜[YKJJNÂˆš[™^Y\‘šY[
+˜[\]YR[œ]‹˜[\]YH‹
+˜[YJHOˆÛ[\
+˜[YKL
+JNÈš[™^Y\‘šY[
+œ\š[Ù[œ]‹œ\š[Ù‹
+˜[YJHOˆÛ[\
+˜[YKŒKÍŒ
+JNÈš[™^Y\‘šY[
+˜[˜ÚÜ”Ù[Xİ‹˜[˜ÚÜˆŠNÈš[™^Y\‘šY[
+›ÛÜ[œ]‹›ÛÜŠNÂˆš[™^Y\‘šY[
+[œ]‹‹
+˜[YJHOˆÛ[\
+˜[YKLÌŒ
+JNÈš[™^Y\‘šY[
+R[œ]‹H‹
+˜[YJHOˆÛ[\
+˜[YKLÌŒ
+JNÈš[™^Y\‘šY[
+ÚY[œ]‹ÚY‹
+˜[YJHOˆÛ[\
+˜[YKK
+JNÈš[™^Y\‘šY[
+šZYÚ[œ]‹šZYÚ‹
+˜[YJHOˆÛ[\
+˜[YKK
+JNÈš[™^Y\‘šY[
+œ›İ][Û’[œ]‹œ›İ][Ûˆ‹
+˜[YJHOˆÛ[\
+˜[YKLÍŒÍŒ
+JNÈš[™^Y\‘šY[
+œİ\[œ]‹œİ\‹
+˜[YJHOˆÛ[\
+˜[YKÍŒ
+JNÈš[™^Y\‘šY[
+™[™[œ]‹™[™‹
+˜[YJHOˆÛ[\
+˜[YKÍŒ
+JNÈš[™^Y\‘šY[
+›ÜXÚ]R[œ]‹›ÜXÚ]H‹
+˜[YJHOˆÛ[\
+˜[YKL
+HÈL
+NÈš[™^Y\‘šY[
+›ØÚÒ[œ]‹œÜÚ][Û—ÛØÚÙYŠNÈš[™^Y\‘šY[
+œÚYİÒ[œ]‹œÚYİÈŠNÂˆš[™^Y\‘šY[
+˜œšYÚ™\ÜÒ[œ]‹˜œšYÚ™\ÜÈ‹
+˜[YJHOˆÛ[\
+˜[YKLLL
+JNÈš[™^Y\‘šY[
+™›XÚÙ\”Ù[Xİ‹™›XÚÙ\ˆŠNÈš[™^Y\‘šY[
+™›XÚÙ\’[[œÚ]R[œ]‹™›XÚÙ\—Ú[[œÚ]H‹
+˜[YJHOˆÛ[\
+˜[YKL
+JNÈš[™^Y\‘šY[
+™›XÚÙ\”ÜYY[œ]‹™›XÚÙ\—ÜÜYY‹
+˜[YJHOˆÛ[\
+˜[YKŒKŒ
+JNÂˆš[™^Y\‘šY[
+™ÛİÑ[˜X›Y[œ]‹™Ûİ×Ù[˜X›YŠNÈš[™^Y\‘šY[
+™ÛİÔ˜Y]\Ò[œ]‹™Ûİ×Ü˜Y]\È‹
+˜[YJHOˆÛ[\
+˜[YKMŒ
+JNÈš[™^Y\‘šY[
+™ÛİÔİ™[™İ[œ]‹™Ûİ×Üİ™[™İ‹
+˜[YJHOˆÛ[\
+˜[YKL
+HÈL
+NÈš[™^Y\‘šY[
+™ÛİĞÛÛÜ’[œ]‹™Ûİ×ØÛÛÜˆŠNÈš[™^Y\‘šY[
+˜\X\˜[˜ÙTÙ[Xİ‹˜\X\˜[˜ÙHŠNÈš[™^Y\‘šY[
+˜\X\˜[˜ÙQ\˜][Û’[œ]‹˜\X\˜[˜ÙWÙ\˜][Ûˆ‹
+˜[YJHOˆÛ[\
+˜[YKÍŒ
+JNÂˆš[™^Y\‘šY[
+œÚYİĞ[™ÛR[œ]‹œÚYİ×Ø[™ÛH‹
+˜[YJHOˆÛ[\
+˜[YKLÍŒÍŒ
+JNÈš[™^Y\‘šY[
+œÚYİÑ\İ[˜ÙR[œ]‹œÚYİ×Ù\İ[˜ÙH‹
+˜[YJHOˆÛ[\
+˜[YKŒ
+JNÈš[™^Y\‘šY[
+œÚYİĞ›\’[œ]‹œÚYİ×Ø›\ˆ‹
+˜[YJHOˆÛ[\
+˜[YK
+JNÈš[™^Y\‘šY[
+œÚYİÓÜXÚ]R[œ]‹œÚYİ×ÛÜXÚ]H‹
+˜[YJHOˆÛ[\
+˜[YKL
+HÈL
+NÂˆš[™^Y\‘šY[
+œ˜^\Ò[œ]‹œ˜^\È‹
+˜[YJHOˆÛ[\
+˜[YKL
+JNÈš[™^Y\‘šY[
+œ˜^\Ğ[™ÛR[œ]‹œ˜^\×Ø[™ÛH‹
+˜[YJHOˆÛ[\
+˜[YKLÍŒÍŒ
+JNÈš[™^Y\‘šY[
+œ˜^\ÕÚY[œ]‹œ˜^\×İÚY‹
+˜[YJHOˆÛ[\
+˜[YKKMŒ
+JNÂˆš[™^Y\‘šY[
+œ\XÛ\Ò[œ]‹œ\XÛ\È‹
+˜[YJHOˆÛ[\
+˜[YKŒ
+JNÈš[™^Y\‘šY[
+œ\XÛTÚ^™R[œ]‹œ\XÛWÜÚ^™H‹
+˜[YJHOˆÛ[\
+˜[YKKÌ
+JNÈš[™^Y\‘šY[
+œ\XÛTÜYY[œ]‹œ\XÛWÜÜYY‹
+˜[YJHOˆÛ[\
+˜[YKŒ
+JNÈš[™^Y\‘šY[
+™›ÙÒ[œ]‹™›ÙÈ‹
+˜[YJHOˆÛ[\
+˜[YKL
+JNÂˆš[™^Y\‘šY[
+˜ÛÛÜ”ÚY[œ]‹˜ÛÛÜ—ÜÚY‹
+˜[YJHOˆÛ[\
+˜[YKL
+JNÈš[™^Y\‘šY[
+˜ÛÛÜ‘œ›ÛR[œ]‹˜ÛÛÜ—Ùœ›ÛHŠNÈš[™^Y\‘šY[
+˜ÛÛÜ•Ò[œ]‹˜ÛÛÜ—İÈŠNÂˆ	
+˜\T™\Ù]]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹\T™\Ù]
+NÈ	
+œ™\Ù]Y™™XİĞ]ÛˆŠK˜Y]™[\İ[™\Š˜ÛXÚÈ‹™\Ù]Y™™XİÊNÂˆØİ[Y[œ]Y\TÙ[XİÜ[
+‹X‹X]ÛˆŠK™›Ü‘XXÚ
+
+]ÛŠHOˆ]Û‹˜Y]™[\İ[™\Š˜ÛXÚÈ‹
+
+HOˆİÚ]ÚXŠ]Û‹™]\Ù]XŠJJNÂˆØ[˜\Ë˜Y]™[\İ[™\ŠœÚ[\™İÛˆ‹Ú[\‘İÛŠNÈØ[˜\Ë˜Y]™[\İ[™\ŠœÚ[\›[İ™H‹Ú[\“[İ™JNÈØ[˜\Ë˜Y]™[\İ[™\ŠœÚ[\\‹Ú[\•\
+NÈØ[˜\Ë˜Y]™[\İ[™\ŠœÚ[\˜Ø[˜Ù[‹Ú[\•\
+NÂˆÚ[™İË˜Y]™[\İ[™\Šœ™\Ú^™H‹™[™\Ø[˜\ÊNÂˆÚ[™İË˜Y]™[\İ[™\Š˜™Y›Ü™][›ØY‹
+]™[
+HOˆÈYˆ
+İ]K™\JHÈ]™[œ™]™[Y˜][
+
+NÈ]™[œ™]\›•˜[YHHˆÈHJNÂˆÚ[™İË˜Y]™[\İ[™\Š™˜YÛİ™\ˆ‹
+]™[
+HOˆÈYˆ
+Ë‹‹Š]™[™]U˜[œÙ™\Ëš][\È×JWKœÛÛYJ
+][JHOˆ][KšÚ[™OOH™š[HŠJH]™[œ™]™[Y˜][
+
+NÈJNÂˆÚ[™İË˜Y]™[\İ[™\Š™›Ü‹
+]™[
+HOˆÂˆÛÛœİš[\ÈHË‹‹Š]™[™]U˜[œÙ™\Ë™š[\È×JWNÈÛÛœİ[XYÙ\ÈHš[\Ë™š[\Š
+š[JHOˆš[K\Kœİ\ÕÚ]
+š[XYÙKÈŠJNÂˆYˆ
+[XYÙ\Ë›[™İ
+HÈ]™[œ™]™[Y˜][
+
+NÈ[XYÙ\Ë™›Ü‘XXÚ
+Y[XYÙQš[JNÈBˆJNÂˆÚ[™İË˜Y]™[\İ[™\ŠšÙ^YİÛˆ‹
+]™[
+HOˆÂˆÛÛœİ\[™ÈHÈ’S”U‹”ÑSPÕ‹•VT‘PH—Kš[˜ÛY\ÊØİ[Y[˜Xİ]™Q[[Y[ËYÓ˜[YJNÂˆYˆ
+
+]™[˜İ›Ù^H]™[›Y]RÙ^JH	‰ˆY]™[˜[Ù^JHÂˆÛÛœİÙ^HH]™[šÙ^KÓİÙ\Ø\ÙJ
+NÂˆYˆ
+Ù^HOOH›ˆˆ	‰ˆ]\[™ÊHÈ]™[œ™]™[Y˜][
+
+NÈÜ™X]S™]Ô›Ú™Xİ
+
+NÈ™]\›ÈBˆYˆ
+Ù^HOOH›Èˆ	‰ˆ]\[™ÊHÈ]™[œ™]™[Y˜][
+
+NÈ	
+œ›Ú™Xİš[R[œ]ŠK˜ÛXÚÊ
+NÈ™]\›ÈBˆYˆ
+Ù^HOOHœÈŠHÈ]™[œ™]™[Y˜][
+
+NÈİÛ›ØY›Ú™Xİ
+
+NÈ™]\›ÈBˆYˆ
+Ù^HOOH™Hˆ	‰ˆ]\[™ÊHÈ]™[œ™]™[Y˜][
+
+NÈ^ÜšY[Ê
+NÈ™]\›ÈBˆYˆ
+Ù^HOOH™ˆ	‰ˆ]\[™È	‰ˆÙ[XİY^Y\Š
+JHÈ]™[œ™]™[Y˜][
+
+NÈ\XØ]S^Y\Š
+NÈ™]\›ÈBˆYˆ
+Ù^HOOHˆˆ	‰ˆ]\[™ÊHÈ]™[œ™]™[Y˜][
+
+NÈ]™[œÚYÙ^HÈ™YÊ
+Hˆ[™Ê
+NÈ™]\›ÈBˆYˆ
+Ù^HOOHHˆ	‰ˆ]\[™ÊHÈ]™[œ™]™[Y˜][
+
+NÈ™YÊ
+NÈ™]\›ÈBˆYˆ
+Ù^HOOHšHˆ	‰ˆ]\[™ÊHÈ]™[œ™]™[Y˜][
+
+NÈ	
+š[XYÙQš[R[œ]ŠK˜ÛXÚÊ
+NÈ™]\›ÈBˆBˆYˆ
+]™[˜ÛÙHOOH”ÜXÙHˆ	‰ˆ]\[™È	‰ˆØİ[Y[˜Xİ]™Q[[Y[ËYÓ˜[YHOOH•UÓˆŠHÈ]™[œ™]™[Y˜][
+
+NÈÙÙÛT^J
+NÈ™]\›ÈBˆYˆ
+]™[šÙ^HOOH‘ŒHŠHÈ]™[œ™]™[Y˜][
+
+NÈÚİÕØ\İ
+İ›
+ÓˆxnæÚH0­Èİ›
+ÓÎˆxnçÈ0­Èİ›
+ÔÎˆ1¬H0­Èİ›
+ÑNˆxn©]0­Èİ›
+Ö‹ÖNˆğèˆ0èXËÛ0èH8n¨ZH0­Èİ›
+Ñˆš0è›ˆ8næÜ0­ÈÜXÙNˆ0è]Ù8nêÛ™ÈŠNÈ™]\›ÈBˆYˆ
+\Ù[XİY^Y\Š
+H\[™ÈØİ[Y[˜Xİ]™Q[[Y[ËYÓ˜[YHOOH•UÓˆŠH™]\›ÂˆÛÛœİİ\H]™[œÚYÙ^HÈHˆNÂˆYˆ
+]™[šÙ^HOOH\œ›İÓYŠHÈ]™[œ™]™[Y˜][
+
+NÈYÙJ\İ\
+NÈBˆYˆ
+]™[šÙ^HOOH\œ›İÔšYÚŠHÈ]™[œ™]™[Y˜][
+
+NÈYÙJİ\
+NÈBˆYˆ
+]™[šÙ^HOOH\œ›İÕ\ŠHÈ]™[œ™]™[Y˜][
+
+NÈYÙJ\İ\
+NÈBˆYˆ
+]™[šÙ^HOOH\œ›İÑİÛˆŠHÈ]™[œ™]™[Y˜][
+
+NÈYÙJİ\
+NÈBˆYˆ
+]™[šÙ^HOOH‘[]Hˆ]™[šÙ^HOOH˜XÚÜÜXÙHŠHÈ]™[œ™]™[Y˜][
+
+NÈ[]S^Y\Š
+NÈBˆJNÂˆBˆÙ]\]™[Ê
+NÈ™[™\[
+
+NÈÙ]İ]\Ê±$[™ÈxnçÈøn¨Ûšxnªİx )ˆŠNÈÜ[”Ø[\TØÙ[™J
+NÂŸJJ
+NÂ
