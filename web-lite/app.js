@@ -3,6 +3,8 @@
 
   const $ = (id) => document.getElementById(id);
   const canvas = $("previewCanvas");
+  const bubbleContentCanvas = document.createElement("canvas");
+  let bubbleFrameImage = null;
   const audioPlayer = $("audioPlayer");
   const motionOptions = [
     ["Đứng yên", "still"], ["Đung đưa", "sway"], ["Trôi ngang", "drift"],
@@ -22,22 +24,30 @@
     rays: 0, rays_angle: 70, rays_width: 45, particles: 0, particle_size: 3, particle_speed: 12,
     fog: 0, color_shift: 0, color_from: "#304f99", color_to: "#ffd76a",
   };
+  const bubbleDefaults = () => ({
+    enabled: false, shape: "circle", background: "#211d39", frame_data: "", frame_name: "",
+    diameter: 82, center: 50, flight: "hover", direction: "bottom_to_top",
+    initial_scale: 45, sway: 30, brightness: 0, opacity: 100,
+    ink_enabled: true, color_enabled: true, pcut_enabled: true,
+    ink_percent: 60, color_percent: 10, pcut_percent: 40,
+  });
   const baseLayer = (name = "Lớp giấy") => ({
     name, image: "", id: crypto.randomUUID ? crypto.randomUUID().replaceAll("-", "") : `${Date.now()}${Math.random()}`,
     x: 800, y: 450, width: 400, height: 300, rotation: 0, opacity: 1, visible: true,
     ...motionDefaults, template_slot: "", fit: "stretch", start: 0, end: 30,
-    ...effectDefaults,
+    ...effectDefaults, bubble_stage: "pcut",
     position_locked: false, effect_preset: "custom",
   });
   const newProject = (aspect = "16:9") => ({
     format: "paper-cut-studio", version: 2, title: "Dự án giấy Lite", duration: 30,
     audio_source: "", audio_data: "", audio_mime: "", audio_duration: 0, audio_start: 0,
     fps: 30, output_width: aspect === "9:16" ? 1080 : 1920, zoom: 6, camera: "in",
-    aspect_ratio: aspect, layers: [],
+    aspect_ratio: aspect, layers: [], lite_bubble: bubbleDefaults(),
   });
 
   const state = {
     project: newProject(), selectedId: "", time: 0, playing: false, dirty: false,
+    activeTab: "motion",
     timelineVisible: true, drag: null, stage: null, imageCache: new Map(),
     undo: [], redo: [], audioUrl: "", lastFrame: 0, loopPreview: true,
     layerDragId: "", exporting: false, exportRecorder: null, timelineScrubbing: false, amplitudeSliderActive: false,
@@ -245,7 +255,99 @@
       context.restore();
     }
   }
-  function renderCanvas(target = canvas, time = state.time, showSelection = true) {
+  function bubbleStageAt(time, duration, settings) {
+    let rows = [
+      { id: "ink", enabled: settings.ink_enabled, weight: Number(settings.ink_percent) || 0 },
+      { id: "color", enabled: settings.color_enabled, weight: Number(settings.color_percent) || 0 },
+      { id: "pcut", enabled: settings.pcut_enabled, weight: Number(settings.pcut_percent) || 0 },
+    ].filter((row) => row.enabled);
+    if (!rows.length) return { id: "pcut", progress: 1, rows: [], all: true };
+    let total = rows.reduce((sum, row) => sum + row.weight, 0);
+    if (total <= 0) { rows.forEach((row) => { row.weight = 1; }); }
+    else rows = rows.filter((row) => row.weight > 0);
+    total = rows.reduce((sum, row) => sum + row.weight, 0);
+    let cursor = clamp(time / Math.max(.1, duration), 0, .999999) * total;
+    let index = 0;
+    for (; index < rows.length - 1 && cursor >= rows[index].weight; index += 1) cursor -= rows[index].weight;
+    const row = rows[index];
+    return { id: row.id, progress: clamp(cursor / (row.weight || 1), 0, 1), rows, all: false };
+  }
+  function bubbleLayerOpacity(layer, phase) {
+    if (phase.all) return 1;
+    const order = ["ink", "color", "pcut"], ids = phase.rows.map((row) => row.id);
+    const desired = order.indexOf(["ink", "color", "pcut"].includes(layer.bubble_stage) ? layer.bubble_stage : "pcut");
+    let target = ids.findIndex((id) => order.indexOf(id) >= desired);
+    if (target < 0) target = ids.length - 1;
+    const current = ids.indexOf(phase.id);
+    return target < current ? 1 : target > current ? 0 : phase.progress;
+  }
+  function bubblePose(settings, size, time) {
+    const centerX = .5, centerY = clamp(settings.center, 30, 70) / 100;
+    if (settings.flight === "classic") return { x: size.width * centerX, y: size.height * centerY, scale: clamp(settings.diameter, 30, 150) / 100 };
+    const paths = {
+      bottom_to_top: [[.5, 1.06], [.5, -.06]], top_to_bottom: [[.5, -.06], [.5, 1.06]],
+      left_to_right: [[-.06, centerY], [1.06, centerY]], right_to_left: [[1.06, centerY], [-.06, centerY]],
+    };
+    const [from, to] = paths[settings.direction] || paths.bottom_to_top;
+    const u = clamp(time / Math.max(.1, state.project.duration), 0, 1);
+    let x, y, distance;
+    if (settings.flight === "drift") {
+      x = from[0] + (to[0] - from[0]) * u; y = from[1] + (to[1] - from[1]) * u; distance = Math.abs(2 * u - 1);
+    } else if (u < .2) {
+      const p = u / .2, eased = p * p * (3 - 2 * p);
+      x = from[0] + (centerX - from[0]) * eased; y = from[1] + (centerY - from[1]) * eased; distance = 1 - eased;
+    } else if (u > .8) {
+      const p = (u - .8) / .2, eased = p * p * (3 - 2 * p);
+      x = centerX + (to[0] - centerX) * eased; y = centerY + (to[1] - centerY) * eased; distance = eased;
+    } else { x = centerX; y = centerY; distance = 0; }
+    const wobble = Math.sin(time * 1.8) * clamp(settings.sway, 0, 150) / 100 * .018;
+    if (settings.direction === "left_to_right" || settings.direction === "right_to_left") y += wobble; else x += wobble;
+    const initial = clamp(settings.initial_scale, 10, 100) / 100;
+    return { x: x * size.width, y: y * size.height,
+      scale: clamp(settings.diameter, 30, 150) / 100 * (initial + (1 - initial) * (1 - distance)) };
+  }
+  function drawBubblePreview(context, size, time, settings, phase) {
+    const cropCanvas = bubbleContentCanvas;
+    if (cropCanvas.width !== size.width || cropCanvas.height !== size.height) { cropCanvas.width = size.width; cropCanvas.height = size.height; }
+    renderCanvas(cropCanvas, time, false, true, phase);
+    context.fillStyle = settings.background; context.fillRect(0, 0, size.width, size.height);
+    const pose = bubblePose(settings, size, time);
+    const diameter = Math.min(size.width, size.height) * pose.scale;
+    const x = pose.x - diameter / 2, y = pose.y - diameter / 2, rectShape = settings.shape === "rect";
+    const radius = diameter * .13, path = new Path2D();
+    if (rectShape && path.roundRect) path.roundRect(x, y, diameter, diameter, radius);
+    else if (rectShape) path.rect(x, y, diameter, diameter);
+    else path.ellipse(pose.x, pose.y, diameter / 2, diameter / 2, 0, 0, Math.PI * 2);
+    context.save(); context.shadowColor = "rgba(5,9,23,.58)"; context.shadowBlur = diameter * .065;
+    context.fillStyle = "rgba(218,229,248,.1)"; context.fill(path); context.restore();
+    context.save(); context.clip(path); context.globalAlpha = clamp(settings.opacity, 0, 100) / 100;
+    context.filter = `brightness(${Math.max(0, 100 + clamp(settings.brightness, -100, 100))}%)`;
+    const sourceCrop = Math.min(cropCanvas.width, cropCanvas.height);
+    context.drawImage(cropCanvas, (cropCanvas.width - sourceCrop) / 2, (cropCanvas.height - sourceCrop) / 2,
+      sourceCrop, sourceCrop, x, y, diameter, diameter); context.restore();
+    context.save();
+    if (settings.frame_data) {
+      if (!bubbleFrameImage || bubbleFrameImage._src !== settings.frame_data) {
+        bubbleFrameImage = new Image(); bubbleFrameImage._src = settings.frame_data;
+        bubbleFrameImage.onload = () => renderCanvas(); bubbleFrameImage.src = settings.frame_data;
+      }
+      if (bubbleFrameImage.complete && bubbleFrameImage.naturalWidth) context.drawImage(bubbleFrameImage, x, y, diameter, diameter);
+    } else {
+      const rim = context.createRadialGradient(pose.x - diameter * .17, y + diameter * .12, diameter * .08, pose.x, pose.y, diameter * .54);
+      rim.addColorStop(0, "rgba(255,255,255,.04)"); rim.addColorStop(.72, "rgba(196,208,244,.12)"); rim.addColorStop(.9, "rgba(255,255,255,.72)"); rim.addColorStop(.96, "rgba(206,165,255,.82)"); rim.addColorStop(1, "rgba(255,247,220,.9)");
+      context.strokeStyle = rim; context.lineWidth = Math.max(4, diameter * .035); context.stroke(path);
+      context.strokeStyle = "rgba(255,255,255,.72)"; context.lineWidth = Math.max(1.5, diameter * .008);
+      context.beginPath();
+      if (rectShape && context.roundRect) context.roundRect(x + diameter * .035, y + diameter * .035, diameter * .93, diameter * .93, radius * .8);
+      else if (rectShape) context.rect(x + diameter * .035, y + diameter * .035, diameter * .93, diameter * .93);
+      else context.ellipse(pose.x, pose.y, diameter * .465, diameter * .465, 0, 0, Math.PI * 2);
+      context.stroke();
+      context.fillStyle = "rgba(255,255,255,.68)"; context.beginPath();
+      context.ellipse(pose.x - diameter * .26, pose.y - diameter * .29, diameter * .028, diameter * .012, -.45, 0, Math.PI * 2); context.fill();
+    }
+    context.restore();
+  }
+  function renderCanvas(target = canvas, time = state.time, showSelection = true, renderInsideBubble = false, bubblePhase = null) {
     const preview = target === canvas;
     const rect = preview ? canvas.getBoundingClientRect() : { width: target.width, height: target.height };
     if (!rect.width || !rect.height) return;
@@ -264,6 +366,13 @@
     context.fillRect(stage.x, stage.y, stage.width, stage.height); context.restore();
     context.save(); context.beginPath(); context.rect(stage.x, stage.y, stage.width, stage.height); context.clip();
     context.translate(stage.x, stage.y); context.scale(stage.scale, stage.scale);
+    const bubbleSettings = normalizeBubbleSettings(state.project.lite_bubble);
+    const bubblePreview = !renderInsideBubble && (preview ? state.activeTab === "bubble" : bubbleSettings.enabled);
+    if (bubblePreview) {
+      const settings = bubbleSettings;
+      const phase = bubbleStageAt(time, state.project.duration, settings);
+      drawBubblePreview(context, size, time, settings, phase);
+    } else {
     const cameraProgress = clamp(time / Math.max(.1, state.project.duration), 0, 1);
     const eased = cameraProgress * cameraProgress * (3 - 2 * cameraProgress);
     const cameraZoom = Number(state.project.zoom || 0) / 100;
@@ -275,9 +384,11 @@
     const background = context.createLinearGradient(0, 0, 0, size.height); background.addColorStop(0, "#112f59"); background.addColorStop(1, "#2b79a1"); context.fillStyle = background; context.fillRect(0, 0, size.width, size.height);
     for (const layer of state.project.layers) {
       if (!layer.visible || time < layer.start || time > layer.end) continue;
+      const bubbleAlpha = bubblePhase ? bubbleLayerOpacity(layer, bubblePhase) : 1;
+      if (bubbleAlpha <= .001) continue;
       rememberImage(layer);
       const visual = motionVisual(layer, time); const effects = effectValues(layer, time); const local = Math.max(0, time - layer.start);
-      context.save(); context.globalAlpha = clamp(visual.opacity, 0, 1); applyLayerTransform(context, layer, visual);
+      context.save(); context.globalAlpha = clamp(visual.opacity, 0, 1) * bubbleAlpha; applyLayerTransform(context, layer, visual);
       const revealDuration = Math.max(.001, Number(layer.appearance_duration || 0));
       if (Number(layer.appearance_duration) > 0 && (layer.appearance === "wipe_down" || layer.appearance === "wipe_right" || layer.appearance === "radial")) {
         const progress = clamp(local / revealDuration, 0, 1); context.beginPath();
@@ -304,6 +415,7 @@
         context.save(); applyLayerTransform(context, layer, visual); context.strokeStyle = "#f9f8ed"; context.setLineDash([12, 8]); context.lineWidth = 3 / stage.scale;
         context.strokeRect(-layer.width / 2, -layer.height / 2, layer.width, layer.height); context.restore();
       }
+    }
     }
     context.restore();
     if (preview) $("emptyPreview").style.display = state.project.layers.length ? "none" : "grid";
@@ -524,8 +636,36 @@
     setControl("colorShiftInput", layer.color_shift); setControl("colorFromInput", layer.color_from); setControl("colorToInput", layer.color_to);
     $("xInput").disabled = layer.position_locked; $("yInput").disabled = layer.position_locked;
   }
+  function renderBubbleControls() {
+    const settings = normalizeBubbleSettings(state.project.lite_bubble);
+    state.project.lite_bubble = settings;
+    $("bubbleEnabledInput").checked = settings.enabled;
+    setControl("bubbleShapeSelect", settings.shape); setControl("bubbleBackgroundColor", settings.background);
+    setControl("bubbleDiameterInput", settings.diameter); setControl("bubbleCenterInput", settings.center);
+    setControl("bubbleFlightSelect", settings.flight); setControl("bubbleDirectionSelect", settings.direction);
+    setControl("bubbleInitialScaleInput", settings.initial_scale); setControl("bubbleSwayInput", settings.sway);
+    setControl("bubbleBrightnessInput", settings.brightness); setControl("bubbleOpacityInput", settings.opacity);
+    $("bubbleInkEnabled").checked = settings.ink_enabled; $("bubbleColorEnabled").checked = settings.color_enabled; $("bubblePcutEnabled").checked = settings.pcut_enabled;
+    setControl("bubbleInkPercent", settings.ink_percent); setControl("bubbleColorPercent", settings.color_percent); setControl("bubblePcutPercent", settings.pcut_percent);
+    const layer = selectedLayer(); $("bubbleLayerStageSelect").disabled = !layer;
+    $("bubbleLayerStageSelect").value = layer?.bubble_stage || "pcut";
+    $("bubbleDirectionSelect").disabled = settings.flight === "classic";
+    $("bubbleInitialScaleInput").disabled = settings.flight === "classic"; $("bubbleSwayInput").disabled = settings.flight === "classic";
+    $("bubbleFrameStatus").textContent = settings.frame_name || (settings.frame_data ? "Đã nhúng viền PNG" : "Chưa chọn viền");
+    $("clearBubbleFrameButton").disabled = !settings.frame_data;
+  }
+  function updateBubbleSetting(key, value, message = "Đã cập nhật Bubble") {
+    const settings = normalizeBubbleSettings({ ...state.project.lite_bubble, [key]: value });
+    if (JSON.stringify(settings) === JSON.stringify(state.project.lite_bubble)) return;
+    checkpoint(); state.project.lite_bubble = settings; changed(message);
+  }
+  function assignBubbleStage(value) {
+    const layer = selectedLayer();
+    if (!layer || !["ink", "color", "pcut"].includes(value) || layer.bubble_stage === value) return;
+    checkpoint(); layer.bubble_stage = value; changed("Đã gán giai đoạn Bubble cho lớp");
+  }
   function renderAll() {
-    renderLayers(); renderInspector(); renderTimeline(); renderCanvas();
+    renderLayers(); renderInspector(); renderBubbleControls(); renderTimeline(); renderCanvas();
     $("aspectRatioSelect").value = state.project.aspect_ratio;
     $("resolutionLabel").textContent = `${state.project.output_width} × ${outputHeight()}`;
     $("cameraSelect").value = state.project.camera; $("zoomInput").value = state.project.zoom;
@@ -942,12 +1082,30 @@
     }
   }
   function normalizeLayer(raw) { return { ...baseLayer(raw?.name || "Lớp giấy"), ...(raw || {}) }; }
+  function normalizeBubbleSettings(raw) {
+    const defaults = bubbleDefaults(), value = raw && typeof raw === "object" ? raw : {};
+    const number = (input, low, high, fallback) => Number.isFinite(Number(input)) ? clamp(input, low, high) : fallback;
+    const color = /^#[0-9a-f]{6}$/i.test(String(value.background || "")) ? String(value.background) : defaults.background;
+    return { ...defaults, enabled: value.enabled === true, shape: ["circle", "rect"].includes(value.shape) ? value.shape : defaults.shape,
+      background: color,
+      frame_data: typeof value.frame_data === "string" && value.frame_data.length <= 30_000_000 && /^data:image\/(png|webp);base64,/i.test(value.frame_data) ? value.frame_data : "",
+      frame_name: typeof value.frame_name === "string" ? value.frame_name.slice(0, 180) : "",
+      diameter: number(value.diameter, 30, 150, defaults.diameter), center: number(value.center, 30, 70, defaults.center),
+      flight: ["classic", "hover", "drift"].includes(value.flight) ? value.flight : defaults.flight,
+      direction: ["bottom_to_top", "top_to_bottom", "left_to_right", "right_to_left"].includes(value.direction) ? value.direction : defaults.direction,
+      initial_scale: number(value.initial_scale, 10, 100, defaults.initial_scale), sway: number(value.sway, 0, 150, defaults.sway),
+      brightness: number(value.brightness, -100, 100, defaults.brightness), opacity: number(value.opacity, 0, 100, defaults.opacity),
+      ink_enabled: value.ink_enabled !== false, color_enabled: value.color_enabled !== false, pcut_enabled: value.pcut_enabled !== false,
+      ink_percent: number(value.ink_percent, 0, 100, defaults.ink_percent), color_percent: number(value.color_percent, 0, 100, defaults.color_percent),
+      pcut_percent: number(value.pcut_percent, 0, 100, defaults.pcut_percent) };
+  }
   function validateProject(data) {
     if (!data || data.format !== "paper-cut-studio" || ![1, 2].includes(data.version)) throw new Error("File không phải dự án Paper Cut Studio phiên bản 1 hoặc 2.");
     if (!Array.isArray(data.layers) || data.layers.length > 150) throw new Error("Dự án có tối đa 150 lớp.");
     const aspect = data.aspect_ratio || "16:9";
     if (!["16:9", "9:16"].includes(aspect)) throw new Error("Tỉ lệ khung hình trong dự án không hợp lệ.");
     const project = { ...newProject(aspect), ...data, aspect_ratio: aspect };
+    project.lite_bubble = normalizeBubbleSettings(project.lite_bubble);
     if (typeof project.duration !== "number" || !Number.isFinite(project.duration) || project.duration < .1 || project.duration > 3600) throw new Error("Thời lượng dự án phải từ 0,1 đến 3600 giây.");
     const widths = aspect === "9:16" ? [1080, 720, 360] : [1920, 1280, 640];
     if (!widths.includes(project.output_width) || ![24, 25, 30, 60].includes(project.fps)) throw new Error("Định dạng xuất của dự án không hợp lệ.");
@@ -1061,11 +1219,13 @@
       button.classList.toggle("active", active); button.setAttribute("aria-selected", String(active));
     });
     document.querySelectorAll(".tab-page").forEach((page) => page.classList.toggle("active", page.dataset.page === tab));
+    state.activeTab = tab;
+    renderCanvas();
   }
   function showHelp(about = false) {
     $("helpDialogTitle").textContent = about ? "Về Paper Cut Studio Lite" : "Hướng dẫn nhanh";
     $("helpDialogBody").innerHTML = about
-      ? `<p><strong>Paper Cut Studio Lite · 2026.12.22b</strong></p><p>Bản web dùng bố cục và các tab của ứng dụng Desktop: lớp, thư viện, xem trước, dòng thời gian, chuyển động, thuộc tính, camera và hiệu ứng.</p><p>Dự án được lưu thành tệp <code>.pcut</code> tương thích với Paper Cut Studio.</p>`
+      ? `<p><strong>Paper Cut Studio Lite · 2026.12.23b</strong></p><p>Bản web dùng bố cục và các tab của ứng dụng Desktop: lớp, thư viện, xem trước, dòng thời gian, chuyển động, thuộc tính, camera, hiệu ứng và Bubble.</p><p>Dự án được lưu thành tệp <code>.pcut</code> tương thích với Paper Cut Studio.</p>`
       : `<p><strong>Tệp dự án:</strong> <kbd>Ctrl+N</kbd> mở cảnh mẫu, <kbd>Ctrl+O</kbd> mở .pcut, <kbd>Ctrl+S</kbd> lưu .pcut, <kbd>Ctrl+Shift+S</kbd> tải thêm một bản .pcut, <kbd>Ctrl+I</kbd> thêm ảnh, <kbd>Ctrl+E</kbd> xuất video.</p><p><strong>Chỉnh sửa:</strong> <kbd>Ctrl+Z</kbd>/<kbd>Ctrl+Y</kbd> hoàn tác/làm lại, <kbd>Ctrl+D</kbd> nhân lớp, <kbd>Ctrl+L</kbd> khóa vị trí, <kbd>Delete</kbd> xóa lớp. Bấm đúp tên lớp để đổi tên; kéo lớp để đổi thứ tự.</p><p><strong>Xem trước:</strong> kéo lớp trực tiếp trên khung hình hoặc kéo playhead trong dòng thời gian để tua; <kbd>Space</kbd> phát hoặc dừng; giữ <kbd>Shift</kbd> khi dùng phím mũi tên để di chuyển nhanh.</p><p>Chọn lớp rồi dùng các tab <em>Chuyển động</em>, <em>Thuộc tính</em> và <em>Hiệu ứng</em>. Tab <em>Camera</em> có định dạng xuất và âm thanh.</p>`;
     const dialog = $("helpDialog");
     if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
@@ -1152,6 +1312,39 @@
     bindLayerField("colorShiftInput", "color_shift", (value) => clamp(value, 0, 100)); bindLayerField("colorFromInput", "color_from"); bindLayerField("colorToInput", "color_to");
     $("applyPresetButton").addEventListener("click", applyPreset); $("resetEffectsButton").addEventListener("click", resetEffects);
     document.querySelectorAll(".tab-button").forEach((button) => button.addEventListener("click", () => switchTab(button.dataset.tab)));
+    const bubbleFields = [
+      ["bubbleShapeSelect", "shape", (value) => value], ["bubbleBackgroundColor", "background", (value) => value],
+      ["bubbleDiameterInput", "diameter", Number], ["bubbleCenterInput", "center", Number],
+      ["bubbleFlightSelect", "flight", (value) => value], ["bubbleDirectionSelect", "direction", (value) => value],
+      ["bubbleInitialScaleInput", "initial_scale", Number], ["bubbleSwayInput", "sway", Number],
+      ["bubbleBrightnessInput", "brightness", Number], ["bubbleOpacityInput", "opacity", Number],
+      ["bubbleInkPercent", "ink_percent", Number], ["bubbleColorPercent", "color_percent", Number],
+      ["bubblePcutPercent", "pcut_percent", Number],
+    ];
+    $("bubbleEnabledInput").addEventListener("change", () => updateBubbleSetting("enabled", $("bubbleEnabledInput").checked));
+    bubbleFields.forEach(([id, key, convert]) => $(id).addEventListener("change", () => updateBubbleSetting(key, convert($(id).value))));
+    [["bubbleInkEnabled", "ink_enabled"], ["bubbleColorEnabled", "color_enabled"], ["bubblePcutEnabled", "pcut_enabled"]]
+      .forEach(([id, key]) => $(id).addEventListener("change", () => updateBubbleSetting(key, $(id).checked)));
+    $("bubbleLayerStageSelect").addEventListener("change", (event) => assignBubbleStage(event.target.value));
+    $("bubbleFrameInput").addEventListener("change", (event) => {
+      const file = event.target.files?.[0]; event.target.value = "";
+      if (!file) return;
+      if (file.size > 20_000_000) { setStatus("Viền Bubble PNG/WebP tối đa 20 MB", true); return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        checkpoint(); state.project.lite_bubble = normalizeBubbleSettings({ ...state.project.lite_bubble,
+          frame_data: String(reader.result || ""), frame_name: file.name });
+        changed("Đã nạp viền Bubble");
+      };
+      reader.onerror = () => setStatus("Không đọc được tệp viền Bubble", true);
+      reader.readAsDataURL(file);
+    });
+    $("clearBubbleFrameButton").addEventListener("click", () => {
+      checkpoint(); state.project.lite_bubble = { ...state.project.lite_bubble, frame_data: "", frame_name: "" }; changed("Đã gỡ viền Bubble");
+    });
+    $("resetBubbleSettingsButton").addEventListener("click", () => {
+      checkpoint(); state.project.lite_bubble = bubbleDefaults(); changed("Đã đặt lại thiết lập Bubble");
+    });
     canvas.addEventListener("pointerdown", pointerDown); canvas.addEventListener("pointermove", pointerMove); canvas.addEventListener("pointerup", pointerUp); canvas.addEventListener("pointercancel", pointerUp);
     window.addEventListener("resize", renderCanvas);
     window.addEventListener("beforeunload", (event) => { if (state.dirty) { event.preventDefault(); event.returnValue = ""; } });

@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Paper Cut Studio Lite - chỉnh sửa dự án giấy trên trình duyệt">
-  <meta name="app-version" content="2026.12.22b">
+  <meta name="app-version" content="2026.12.23b">
   <title>Paper Cut Studio Lite</title>
-  <link rel="stylesheet" href="styles.css?v=20261222b">
+  <link rel="stylesheet" href="styles.css?v=20261223b">
 </head>
 <body>
   <header class="topbar">
@@ -14,7 +14,7 @@
       <div class="brand-mark">✦</div>
       <div>
         <div class="brand-title">Paper Cut Studio <span>Lite</span></div>
-        <div class="brand-subtitle">Chỉnh sửa và xuất video ngay trên trình duyệt <span class="build-badge" title="Phiên bản Web Lite">Web Lite · 2026.12.22b</span></div>
+        <div class="brand-subtitle">Chỉnh sửa và xuất video ngay trên trình duyệt <span class="build-badge" title="Phiên bản Web Lite">Web Lite · 2026.12.23b</span></div>
       </div>
     </div>
     <nav class="menu-bar" aria-label="Menu ứng dụng">
@@ -173,6 +173,7 @@
           <button class="tab-button" data-tab="properties" role="tab" aria-selected="false">Thuộc tính</button>
           <button class="tab-button" data-tab="camera" role="tab" aria-selected="false">Camera</button>
           <button class="tab-button" data-tab="effects" role="tab" aria-selected="false">Hiệu ứng</button>
+          <button class="tab-button bubble-tab" data-tab="bubble" role="tab" aria-selected="false">Bubble</button>
         </div>
 
         <div class="inspector-scroll">
@@ -301,6 +302,45 @@
               <label>Màu cuối<input id="colorToInput" type="color"></label>
             </div>
           </section>
+          <section id="tab-bubble" class="tab-page bubble-page" data-page="bubble">
+            <div class="bubble-intro"><span class="bubble-mark">◉</span><div><strong>Dựng cảnh Bubble</strong><p>Khung xem trước dùng nội dung dự án và cảnh hiện tại.</p></div></div>
+            <label class="check-row bubble-enable"><input id="bubbleEnabledInput" type="checkbox"> Áp dụng Bubble khi xuất video</label>
+            <div class="bubble-card">
+              <h3>Khung</h3>
+              <div class="form-grid two-columns">
+                <label>Dạng khung<select id="bubbleShapeSelect"><option value="circle">Hình tròn</option><option value="rect">Hình chữ nhật</option></select></label>
+                <label>Màu nền<input id="bubbleBackgroundColor" type="color" value="#211d39"></label>
+                <label>Kích thước (%)<input id="bubbleDiameterInput" type="number" min="30" max="150" step="1" value="82"></label>
+                <label>Tâm dọc (%)<input id="bubbleCenterInput" type="number" min="30" max="70" step="1" value="50"></label>
+              </div>
+              <label class="bubble-file-label">Viền PNG<input id="bubbleFrameInput" type="file" accept="image/png,image/webp"></label>
+              <div class="bubble-file-actions"><span id="bubbleFrameStatus" class="help-text">Chưa chọn viền</span><button id="clearBubbleFrameButton" class="button subtle small" type="button">Gỡ viền</button></div>
+            </div>
+            <div class="bubble-card">
+              <h3>Chuyển động bong bóng</h3>
+              <div class="form-grid two-columns">
+                <label>Kiểu<select id="bubbleFlightSelect"><option value="hover">Bay vào, dừng rồi bay đi</option><option value="drift">Bay liên tục</option><option value="classic">Cố định</option></select></label>
+                <label>Hướng<select id="bubbleDirectionSelect"><option value="bottom_to_top">Từ dưới lên</option><option value="top_to_bottom">Từ trên xuống</option><option value="left_to_right">Từ trái sang phải</option><option value="right_to_left">Từ phải sang trái</option></select></label>
+                <label>Kích thước ban đầu (%)<input id="bubbleInitialScaleInput" type="number" min="10" max="100" step="1" value="45"></label>
+                <label>Độ lắc (%)<input id="bubbleSwayInput" type="number" min="0" max="150" step="1" value="30"></label>
+              </div>
+            </div>
+            <div class="bubble-card">
+              <h3>Nội dung trong bong bóng</h3>
+              <div class="form-grid two-columns"><label>Sáng / tối<input id="bubbleBrightnessInput" type="number" min="-100" max="100" step="1" value="0"></label><label>Opacity (%)<input id="bubbleOpacityInput" type="number" min="0" max="100" step="1" value="100"></label></div>
+            </div>
+            <div class="bubble-card">
+              <h3>Giai đoạn nội dung</h3>
+              <p class="help-text">Gán lớp đang chọn vào một giai đoạn. Lite làm lớp hiện dần; nét bút chạy theo đường cần Desktop.</p>
+              <label>Giai đoạn lớp đang chọn<select id="bubbleLayerStageSelect"><option value="ink">Nét mực</option><option value="color">Màu</option><option value="pcut">PCUT / chuyển động</option></select></label>
+              <div class="bubble-stage-weights">
+                <label><span><input id="bubbleInkEnabled" type="checkbox" checked> Nét mực</span><input id="bubbleInkPercent" type="number" min="0" max="100" value="60" aria-label="Tỷ lệ nét mực"></label>
+                <label><span><input id="bubbleColorEnabled" type="checkbox" checked> Màu</span><input id="bubbleColorPercent" type="number" min="0" max="100" value="10" aria-label="Tỷ lệ màu"></label>
+                <label><span><input id="bubblePcutEnabled" type="checkbox" checked> PCUT / chuyển động</span><input id="bubblePcutPercent" type="number" min="0" max="100" value="40" aria-label="Tỷ lệ PCUT"></label>
+              </div>
+              <button id="resetBubbleSettingsButton" class="button subtle full-width" type="button">Đặt lại thiết lập Bubble</button>
+            </div>
+          </section>
         </div>
       </aside>
     </section>
@@ -314,7 +354,7 @@
     <div id="helpDialogBody" class="help-dialog-body"></div>
     <button id="helpDialogDone" class="button primary">Đóng</button>
   </dialog>
-  <script src="app.js?v=20261222b" defer></script>
+  <script src="app.js?v=20261223b" defer></script>
 </body>
 </html>
 
